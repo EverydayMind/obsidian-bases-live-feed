@@ -6,11 +6,9 @@ const read = (values: Record<string, unknown>) =>
   readViewOptions((key) => values[key]);
 
 test("missing values use the declared defaults", () => {
-  const declared = Object.fromEntries(
-    viewOptions().map((option) =>
-      "key" in option ? [option.key, option.default] : [],
-    ),
-  );
+  const declared: Record<string, unknown> = {};
+  for (const option of viewOptions())
+    if ("key" in option) declared[option.key] = option.default;
   assert.deepEqual(read({}), read(declared));
   assert.deepEqual(Object.keys(read({})).sort(), Object.keys(declared).sort());
 });

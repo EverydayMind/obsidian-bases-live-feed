@@ -63,7 +63,7 @@ test("each lookup picks up customized or cleared shortcuts after baking", () => 
   const manager = {
     bakedIds: [tasks],
     bakedHotkeys: [binding],
-    bake() {
+    bake(this: { bakedHotkeys: unknown[] }) {
       this.bakedHotkeys = [{ key: "K", modifiers: "Ctrl" }];
     },
   };

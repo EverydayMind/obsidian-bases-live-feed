@@ -218,6 +218,8 @@
 
 /* Only style the note's own embed. Transclusions keep their usual layout. */
 .bases-live-feed-embed.markdown-embed {
+  /* On phones, Obsidian starts every editor below the header of the view. */
+  --view-top-spacing-markdown: 0px;
   padding: 0;
   margin: 0;
   border: 0;

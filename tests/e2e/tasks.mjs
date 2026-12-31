@@ -261,22 +261,27 @@ await suite(
               "bases-live-feed:toggle-task-done"
             ].checkCallback(true),
         );
+      // Selects the toggle in the plugin settings and returns what was saved.
+      const toggle = () =>
+        app.run(async () => {
+          const { setting, plugins } = window.app;
+          setting.open();
+          setting.openTabById("bases-live-feed");
+          setting.activeTab.containerEl
+            .querySelector(".checkbox-container")
+            .click();
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          setting.close();
+          const saved = await plugins.plugins["bases-live-feed"].loadData();
+          return saved.reuseTasksHotkey;
+        });
+      equal(await toggle(), false);
       await app.clickLine("U b", "last of U b");
-      await app.run(
-        () =>
-          (window.app.plugins.plugins[
-            "bases-live-feed"
-          ].settings.reuseTasksHotkey = false),
-      );
       await press(app);
       ok(/- \[ \] last of U b/.test(await doc(app, "U b")), "setting off");
       equal(await state(), true);
-      await app.run(
-        () =>
-          (window.app.plugins.plugins[
-            "bases-live-feed"
-          ].settings.reuseTasksHotkey = true),
-      );
+      equal(await toggle(), true);
+      await app.clickLine("U b", "last of U b");
       await app.run(() =>
         window.app.plugins.disablePlugin("obsidian-tasks-plugin"),
       );

@@ -84,7 +84,7 @@ npm run build
 
 ## Linting
 
-- Run `npm run lint`. It checks `src/` and `tests/`. Format with `npx prettier --write src tests styles.css`.
+- Run `npm run lint`. It applies the rules that the community directory runs on every release (`eslint-plugin-obsidianmd`). The directory does not accept comments that turn off some of them, so fix the code instead. Format with `npx prettier --write src tests styles.css`.
 
 ## File & folder conventions
 

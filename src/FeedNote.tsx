@@ -12,7 +12,7 @@ export function createEditorQueue(win: Window) {
 
   function next() {
     frame = undefined;
-    const task = pending.values().next().value;
+    const [task] = pending;
     if (!task) return;
     pending.delete(task);
     if (pending.size) frame = win.requestAnimationFrame(next);

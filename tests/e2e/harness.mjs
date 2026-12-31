@@ -33,6 +33,7 @@ function findAsar() {
 /**
  * files: vault path -> content.
  * plugins: extra plugin folders (E2E_PLUGINS_DIR/<id>) to install and enable.
+ * mobile: use Obsidian's own emulation of its mobile app.
  */
 export async function start({
   files = {},
@@ -40,6 +41,7 @@ export async function start({
   hotkeys = {},
   config = {},
   plugin = ROOT,
+  mobile = false,
 } = {}) {
   const exe =
     process.env.OBSIDIAN_EXE ?? "C:/Program Files/Obsidian/Obsidian.exe";
@@ -373,10 +375,18 @@ export async function start({
       { timeout: 20000 },
     );
     // Community plugins stay off until the vault is trusted.
-    await app.run((id) => {
-      localStorage.setItem(`enable-plugin-${id}`, "true");
-      setTimeout(() => location.reload(), 0);
-    }, VAULT_ID);
+    await app.run(
+      (id, mobile) => {
+        localStorage.setItem(`enable-plugin-${id}`, "true");
+        // Both of them reload the window.
+        setTimeout(
+          () => (mobile ? window.app.emulateMobile(true) : location.reload()),
+          0,
+        );
+      },
+      VAULT_ID,
+      mobile,
+    );
     await sleep(500);
     await app.until(
       (ids) =>

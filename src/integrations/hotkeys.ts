@@ -22,6 +22,7 @@ export function hotkeyContext(event: KeyboardEvent) {
     event.shiftKey && "Shift",
   ];
   // Letters and digits must match under a Hangul layout, where event.key is a jamo.
+  // Obsidian matches by keyCode too. event.code would differ on layouts such as Dvorak.
   const code = event.keyCode;
   const latin = (code >= 65 && code <= 90) || (code >= 48 && code <= 57);
   return {

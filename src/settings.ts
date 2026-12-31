@@ -1,5 +1,4 @@
-import { App, PluginSettingTab, Setting } from "obsidian";
-import type LiveFeedPlugin from "./main";
+import { PluginSettingTab, type SettingDefinitionItem } from "obsidian";
 
 export interface LiveFeedSettings {
   reuseTasksHotkey: boolean;
@@ -10,20 +9,13 @@ export function readSettings(data: unknown): LiveFeedSettings {
   return { reuseTasksHotkey: stored.reuseTasksHotkey !== false };
 }
 
+// The base class reads and saves plugin.settings by the key of each control.
 export class LiveFeedSettingTab extends PluginSettingTab {
-  constructor(
-    app: App,
-    private readonly plugin: LiveFeedPlugin,
-  ) {
-    super(app, plugin);
-  }
-
-  display() {
-    this.containerEl.empty();
-    new Setting(this.containerEl)
-      .setName("Use the Tasks hotkey in the feed")
-      .setDesc(
-        createFragment((el) => {
+  getSettingDefinitions(): SettingDefinitionItem[] {
+    return [
+      {
+        name: "Use the Tasks hotkey in the feed",
+        desc: createFragment((el) => {
           el.appendText("Runs ");
           el.createEl("strong", { text: "Tasks: Toggle task done" });
           el.appendText(" on the note you are editing in the feed. ");
@@ -35,14 +27,8 @@ export class LiveFeedSettingTab extends PluginSettingTab {
           el.createEl("strong", { text: "Settings → Hotkeys" });
           el.appendText(".");
         }),
-      )
-      .addToggle((toggle) =>
-        toggle
-          .setValue(this.plugin.settings.reuseTasksHotkey)
-          .onChange(async (value) => {
-            this.plugin.settings.reuseTasksHotkey = value;
-            await this.plugin.saveData(this.plugin.settings);
-          }),
-      );
+        control: { type: "toggle", key: "reuseTasksHotkey" },
+      },
+    ];
   }
 }
