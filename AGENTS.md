@@ -1,41 +1,53 @@
-## Feed view for Obsidian Bases
+## Live Feed for Bases
 
-Adds a feed layout to [Obsidian Bases](https://help.obsidian.md/bases) so you can browse notes in an interactive, filterable feed.
+Adds an editable feed layout to [Obsidian Bases](https://help.obsidian.md/bases). See `README.md` for what it does.
 
-- Dynamically display notes that match your Bases filters.
-- Clean, scrollable feed layout with optional sorting.
-- Sticky header showing current note title.
-- Keyboard navigation (PageUp/PageDown).
-- Quick open to jump into the full note.
+| Name | Value |
+|---|---|
+| Plugin ID and folder | `bases-live-feed` |
+| View ID | `bases-live-feed-view` |
+| CSS prefix | `.bases-live-feed-*`, `--bases-live-feed-*` |
+| Command | `toggle-task-done` |
+| Parent link of a reply | `live_feed_parent` |
+
+Vaults contain these names. Do not change them after the first release.
 
 ## Architecture
 
-### Source file structure
-
 ```
 src/
-  main.ts              # Plugin entry point, registers BasesView
-  feed-view.tsx        # FeedView class, handles view lifecycle and sticky header
-  FeedReactView.tsx    # React components for feed rendering
-  context.tsx          # React context for Obsidian App
-  hooks.tsx            # Custom React hooks (useApp)
+  main.ts                  # Registers the view, the command and the settings
+  settings.ts              # Settings tab
+  view-options.ts          # Options of a view and their defaults
+  view-state.ts            # Collapsed and expanded rows, in memory per view name
+  feed-view.tsx            # BasesView: data, React root, Page Up/Down, windows
+  FeedReactView.tsx        # Renders the rows
+  feed-list.ts             # Virtual list, and keeping rows in place
+  scroll-anchor.ts         # Holds a row while heights around it change
+  stable-order.ts          # Keeps the focused note and pressed rows in place
+  FeedNote.tsx             # Mounts a note, spreading editor creation over frames
+  note-embed.ts            # Wraps Obsidian's Markdown embed: modes and saving
+  groups.ts, threads.ts    # Read Bases groups and parent links
+  commands/toggle-task.ts  # The command and the Tasks hotkey
+  integrations/            # Hotkey rules and the result of the Tasks API
+  model/                   # Pure functions, covered by tests/*.test.ts
+  ui/                      # Headers, metadata, height limit, reply dialog
 ```
 
-### Key components
+Rows are built in one direction: Bases groups → `applyPin` (focused note) → `flattenThreads` → `buildRows` → virtual list.
 
-| Component | File | Description |
-|-----------|------|-------------|
-| `FeedView` | `feed-view.tsx` | Obsidian `BasesView` implementation, manages React root and sticky header |
-| `SimpleFeedView` | `FeedReactView.tsx` | Main React component with progressive loading |
-| `FeedEntry` | `FeedReactView.tsx` | Renders individual note (title + content) |
-| `LazyMarkdownHost` | `FeedReactView.tsx` | Lazy markdown rendering using `IntersectionObserver` |
+### Rules that are easy to break
 
-### Performance optimizations
+1. **Never lose text.** An embed saves by itself when it unloads. A new embed for the same file waits for that save (`pendingSaves`). Do not call `showPreview(true)` for text that was not changed here: it writes the file.
+2. **Never move the note being edited.** Unmounting it, or moving its DOM node, ends the selection and any IME composition. The same goes for a row under a pressed pointer, which would lose the click.
+3. **One keyboard listener, on the main window.** Obsidian relays key events of popout windows to it. A second listener would toggle tasks twice.
+4. **Heights are measured.** Do not animate or transform rows. Go through `hold()` to change the scroll position while heights are changing.
+5. **`BasesView` has undocumented members.** See the list in `feed-view.tsx` before adding one.
+6. **Private APIs** are declared where they are used, and checked before use.
 
-1. **Progressive loading**: Initially renders 20 entries, loads 10 more on scroll near bottom
-2. **Lazy markdown rendering**: Uses `IntersectionObserver` to render content only when visible (+ 200px preload)
-3. **Lightweight rendering**: Uses `MarkdownRenderer.render()` (read-only) instead of heavy `WorkspaceLeaf`
-4. **Separate DOM containers**: React placeholder vs. Obsidian markdown container to avoid React/DOM conflicts
+## Testing in Obsidian
+
+`npm run test:e2e` runs `tests/e2e/*.mjs` against the built plugin in an isolated Obsidian with real key and mouse input. Build first. Change `feed-list.ts`, `scroll-anchor.ts`, `stable-order.ts` or `note-embed.ts` only together with a run of all suites, because unit tests do not cover layout and focus.
 
 ## Project overview
 
@@ -72,10 +84,7 @@ npm run build
 
 ## Linting
 
-- To use eslint install eslint from terminal: `npm install -g eslint`
-- To use eslint to analyze this project use this command: `eslint main.ts`
-- eslint will then create a report with suggestions for code improvement by file and line number.
-- If your source code is in a folder, such as `src`, you can use eslint with this command to analyze all files in that folder: `eslint ./src/`
+- Run `npm run lint`. It checks `src/` and `tests/`. Format with `npx prettier --write src tests styles.css`.
 
 ## File & folder conventions
 
