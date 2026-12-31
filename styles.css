@@ -1,0 +1,152 @@
+/* Embedded Bases otherwise grow to the full height of the virtual list. */
+.bases-embed > .bases-view[data-view-type="feed"] {
+  max-height: 75vh;
+  min-height: 0;
+}
+
+/* The header occupies the same height above the list and above the
+   visible area, so list offsets map directly to the Bases scroll offset. */
+.bases-feed-container {
+  width: 100%;
+  box-sizing: border-box;
+  overflow-anchor: none;
+}
+
+.bases-feed-sticky-header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background-color: var(--background-primary);
+  border-bottom: 1px solid var(--background-modifier-border);
+  padding: 8px 20px;
+  font-size: var(--font-ui-large);
+  font-weight: 600;
+  color: var(--text-normal);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+}
+
+.bases-feed-list {
+  position: relative;
+  margin: 0 20px;
+}
+
+.bases-feed-list-item {
+  position: absolute;
+  inset-inline: 0;
+  padding-bottom: 24px;
+  box-sizing: border-box;
+}
+
+.bases-feed-list-item:has(.bases-feed-loading-placeholder) {
+  min-height: var(--bases-feed-estimate);
+}
+
+.bases-feed-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 400px;
+  color: var(--text-muted);
+  font-size: var(--font-ui-medium);
+}
+
+.bases-feed-entry-header {
+  padding: 8px 0;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.bases-feed-entry-title {
+  font-size: var(--font-ui-large);
+  font-weight: 600;
+  color: var(--text-normal);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.bases-feed-entry-title:hover {
+  color: var(--interactive-accent);
+}
+
+.bases-feed-entry-markdown {
+  color: var(--text-normal);
+  font-family: var(--font-text);
+  font-size: var(--font-text-size);
+  line-height: var(--line-height-normal);
+  min-height: 1.5em;
+}
+
+.bases-feed-entry-markdown img {
+  max-width: 100%;
+  height: auto;
+}
+
+/* Only style the note's own embed. Transclusions keep their usual layout. */
+.bases-feed-embed.markdown-embed {
+  padding: 0;
+  margin: 0;
+  border: 0;
+  max-height: none;
+  background: transparent;
+}
+
+.bases-feed-embed > .markdown-embed-content > .markdown-preview-view,
+.bases-feed-embed
+  > .markdown-embed-content
+  > .markdown-source-view
+  > .cm-editor
+  > .cm-scroller {
+  overflow: visible;
+  max-height: none;
+  padding: 0;
+}
+
+.bases-feed-embed > .markdown-embed-link,
+.bases-feed-embed
+  > .markdown-embed-content
+  > .markdown-preview-view
+  > .markdown-preview-sizer
+  > .mod-header
+  > .inline-title,
+.bases-feed-embed
+  > .markdown-embed-content
+  > .markdown-source-view
+  > .cm-editor
+  > .cm-scroller
+  > .cm-sizer
+  > .inline-title,
+.bases-feed-entry-markdown:not(.show-properties)
+  .bases-feed-embed
+  > .markdown-embed-content
+  > .markdown-preview-view
+  > .markdown-preview-sizer
+  > .mod-header
+  > .metadata-container,
+.bases-feed-entry-markdown:not(.show-properties)
+  .bases-feed-embed
+  > .markdown-embed-content
+  > .markdown-source-view
+  > .cm-editor
+  > .cm-scroller
+  > .cm-sizer
+  > .metadata-container {
+  display: none;
+}
+
+.bases-feed-loading-placeholder,
+.bases-feed-preview-notice {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  padding: 8px 0;
+}
+
+.bases-feed-error {
+  color: var(--text-error);
+  font-size: var(--font-ui-small);
+  padding: 12px;
+  background-color: var(--background-modifier-error);
+  border-radius: 4px;
+}
