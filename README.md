@@ -27,7 +27,7 @@ Requires Obsidian 1.16.0 or later with the **Bases** core plugin turned on.
 2. Select the body of a note to edit it.
 3. Press **Esc** to leave the editor, then **Page Up** or **Page Down** to move between notes.
 
-A note you are editing stays where it is, even if saving it changes the sort order, its group or its thread. It moves when you leave it.
+A note you are editing stays where it is, even if saving it changes the sort order, its group or its thread. It moves when you leave it. If it no longer matches the filters, it leaves the feed right away. Your text is saved either way.
 
 The button at the top right switches between Live Preview and reading view. The base file stores this choice, so it also applies in other tabs and on other devices.
 
@@ -43,11 +43,11 @@ The button at the top right switches between Live Preview and reading view. The 
 | **Show replies as threads** | Off | See [Replies](#replies). |
 | **Show note properties (experimental)** | Off | Also needs **Settings → Editor → Properties in document** to be visible. |
 
-Notes and groups that you collapse or expand are remembered until you close the tab.
+Notes and groups that you collapse or expand are remembered until you close the tab. A note that leaves the results is forgotten.
 
 ### Tasks
 
-In the feed, the hotkey of **Tasks: Toggle task done** completes the task on the line you are editing. Recurring tasks work too. If you prefer another hotkey, assign one to **Live Feed for Bases: Toggle task done** in **Settings → Hotkeys**. To leave the Tasks hotkey alone, turn off **Use the Tasks hotkey in the feed** in the plugin settings.
+In the feed, the hotkey of **Tasks: Toggle task done** completes the task on the line you are editing. Recurring tasks work too. This needs the Tasks plugin, and a single cursor or a selection within one line. If you prefer another hotkey, assign one to **Live Feed for Bases: Toggle task done** in **Settings → Hotkeys**. To leave the Tasks hotkey alone, turn off **Use the Tasks hotkey in the feed** in the plugin settings.
 
 If several commands share the hotkey, Obsidian runs only the first one. The feed reacts only if that is the Tasks command.
 
@@ -59,10 +59,11 @@ Turn on **Show replies as threads**, then select the reply button in the header 
 live_feed_parent: "[[Original note]]"
 ```
 
-- Threads have one level. A reply to a reply is linked to the original note.
+- Threads have one level. A reply to a reply is linked to the first note of the thread.
+- A thread contains only notes of the same group that match the filters. A reply without its original in the group is shown as a separate note, and replies to it are linked to it.
 - The original note is never changed.
 - A reply appears in the feed only if it matches the filters of the view. Otherwise a notice links to it.
-- The link follows a renamed note only while **Settings → Files and links → Automatically update internal links** is on.
+- If you rename the original note, let Obsidian update the links. It asks first while **Settings → Files and links → Automatically update internal links** is off.
 - You cannot reply to a note whose path contains `#`, `^`, `|`, `[` or `]`, because Obsidian cannot link to it.
 
 ## Switch from Feed Bases, and back
@@ -100,7 +101,7 @@ npm run test:e2e   # tests in a real Obsidian, Windows only
 
 `npm run test:e2e` starts the installed Obsidian with a temporary profile and vault, so your own vaults are not used. Set `E2E_PLUGINS_DIR` to a folder that contains `feed-bases`, `obsidian-tasks-plugin` and `obsidian-outliner`. Run some suites only with `npm run test:e2e -- fold tasks`.
 
-`node scripts/generate-fixture-vault.mjs` creates a vault with sample notes, and `node tests/e2e/measure.mjs 1000` compares the speed with Feed Bases 0.3.0.
+`node scripts/generate-fixture-vault.mjs <new folder>` creates a vault with sample notes, and `node tests/e2e/measure.mjs 1000` compares the speed with Feed Bases 0.3.0.
 
 ## License
 

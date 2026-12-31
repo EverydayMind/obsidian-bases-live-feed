@@ -1,4 +1,5 @@
 import esbuild from "esbuild";
+import { readFileSync } from "node:fs";
 import process from "process";
 import { builtinModules } from "node:module";
 
@@ -9,11 +10,32 @@ if you want to view the source, please visit the github repository of this plugi
 */
 `;
 
+// Users only receive main.js, so the notices of the bundled code go into it.
+const licenses = new Map([[read("LICENSE"), ["Live Feed for Bases"]]]);
+for (const name of [
+	"@tanstack/react-virtual",
+	"@tanstack/virtual-core",
+	"react",
+	"react-dom",
+	"scheduler",
+]) {
+	const text = read(`node_modules/${name}/LICENSE`);
+	licenses.set(text, [...(licenses.get(text) ?? []), name]);
+}
+const notices = [...licenses].map(([text, names]) => `${names.join(", ")}\n\n${text}`);
+
+function read(file) {
+	return readFileSync(file, "utf8").replaceAll("\r\n", "\n").trim();
+}
+
 const prod = (process.argv[2] === "production");
 
 const context = await esbuild.context({
 	banner: {
 		js: banner,
+	},
+	footer: {
+		js: `/*\n${notices.join("\n\n----\n\n")}\n*/`,
 	},
 	entryPoints: ["src/main.ts"],
 	bundle: true,
