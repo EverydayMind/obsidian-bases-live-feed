@@ -3,8 +3,9 @@ import { createRef, StrictMode } from "react";
 import { createRoot, Root } from "react-dom/client";
 import { AppContext } from "./context";
 import { FeedNavigation, FeedReactView } from "./FeedReactView";
+import { readViewOptions } from "./view-options";
 
-export const FeedViewType = "feed";
+export const FeedViewType = "bases-live-feed-view";
 
 const titleOrder = new Intl.Collator(undefined, {
   numeric: true,
@@ -23,14 +24,14 @@ export class FeedView extends BasesView {
   ) {
     super(controller);
     this.containerEl = scrollEl.createDiv({
-      cls: "bases-feed-container",
+      cls: "bases-live-feed-container",
       attr: { tabindex: 0 },
     });
     this.registerDomEvent(this.containerEl, "keydown", (event) => {
       if (event.defaultPrevented || event.isComposing) return;
       if (event.key !== "PageUp" && event.key !== "PageDown") return;
       const target = event.target as HTMLElement;
-      if (target.closest(".bases-feed-entry-content, input, textarea, select"))
+      if (target.closest(".bases-live-feed-entry-content, input, textarea, select"))
         return;
       event.preventDefault();
       this.navigation.current?.move(event.key === "PageDown" ? 1 : -1);
@@ -47,8 +48,8 @@ export class FeedView extends BasesView {
     this.unload();
     if (this.scrollEl.isConnected) {
       this.scrollEl.createDiv({
-        cls: "bases-feed-empty",
-        text: "Reopen this base after enabling Feed Bases.",
+        cls: "bases-live-feed-empty",
+        text: "Reopen this base after enabling Live Feed for Bases.",
       });
     }
   }
@@ -68,6 +69,7 @@ export class FeedView extends BasesView {
       files.sort((a, b) => titleOrder.compare(a.basename, b.basename));
     }
 
+    const options = readViewOptions((key) => this.config.get(key));
     this.root ??= createRoot(this.containerEl);
     this.root.render(
       <StrictMode>
@@ -76,7 +78,7 @@ export class FeedView extends BasesView {
             ref={this.navigation}
             files={files}
             scrollElement={this.scrollEl}
-            showProperties={this.config.get("showProperties") === true}
+            showProperties={options.showProperties}
           />
         </AppContext.Provider>
       </StrictMode>,

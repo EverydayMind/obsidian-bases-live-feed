@@ -1,9 +1,9 @@
 {
-	"id": "feed-bases",
-	"name": "Feed Bases",
-	"version": "0.3.0",
-	"minAppVersion": "1.10.0",
-	"description": "Browse and edit notes in a Bases feed with Live Preview. 화면 주변의 노트만 불러오고 현재 노트 제목을 상단에 고정합니다.",
+	"id": "bases-live-feed",
+	"name": "Live Feed for Bases",
+	"version": "0.1.0",
+	"minAppVersion": "1.16.0",
+	"description": "Edit notes in place in a scrolling feed of Bases results, with Tasks support, folding, groups and reading mode.",
 	"author": "Edrick Leong+everydaymind",
 	"isDesktopOnly": false
 }

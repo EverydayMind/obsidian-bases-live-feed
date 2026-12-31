@@ -1,23 +1,25 @@
 {
-	"name": "feed-bases",
-	"version": "0.3.0",
-	"description": "Adds feed view to Obsidian Bases.",
+	"name": "bases-live-feed",
+	"version": "0.1.0",
+	"description": "Edit notes in place in a live feed view for Obsidian Bases.",
 	"main": "main.js",
 	"scripts": {
 		"dev": "node esbuild.config.mjs",
 		"build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
+		"test": "node scripts/test.mjs",
+		"lint": "eslint src tests --ext .ts,.tsx",
 		"version": "node version-bump.mjs && git add manifest.json versions.json"
 	},
 	"keywords": [
 		"obsidian",
 		"plugin",
-		"feed",
+		"live-feed",
 		"bases"
 	],
 	"license": "MIT",
 	"devDependencies": {
-		"@codemirror/state": "6.5.0",
-		"@codemirror/view": "6.38.6",
+		"@codemirror/state": "6.7.6",
+		"@codemirror/view": "6.43.13",
 		"@types/node": "24.6.1",
 		"@types/react": "^19.2.0",
 		"@types/react-dom": "^19.2.0",
@@ -25,7 +27,8 @@
 		"@typescript-eslint/parser": "5.29.0",
 		"builtin-modules": "3.3.0",
 		"esbuild": "^0.25.10",
-		"obsidian": "latest",
+		"eslint": "8.57.1",
+		"obsidian": "1.16.0",
 		"prettier": "^3.6.2",
 		"tslib": "2.8.1",
 		"typescript": "5.9.3"

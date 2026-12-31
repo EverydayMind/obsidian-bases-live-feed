@@ -52,7 +52,7 @@ export class NoteEmbed extends Component {
       }
     }
     renderedFiles.set(this.host, this.file);
-    const container = this.host.createDiv({ cls: "bases-feed-embed" });
+    const container = this.host.createDiv({ cls: "bases-live-feed-embed" });
     try {
       const registry = (this.app as App & { embedRegistry?: EmbedRegistry })
         .embedRegistry;
@@ -83,7 +83,7 @@ export class NoteEmbed extends Component {
       if (this.disposed) return;
       if (this.embed) this.removeChild(this.embed);
       this.embed = undefined;
-      console.warn("Feed Bases could not open the embedded editor", error);
+      console.warn("Live Feed could not open the embedded editor", error);
     }
 
     container.remove();
@@ -137,7 +137,7 @@ export class NoteEmbed extends Component {
               key: "Escape",
               run: (view) => {
                 const feed = this.host.closest<HTMLElement>(
-                  ".bases-feed-container",
+                  ".bases-live-feed-container",
                 );
                 if (view.composing || !feed) return false;
                 feed.focus({ preventScroll: true });
@@ -167,7 +167,7 @@ export class NoteEmbed extends Component {
       const content = await this.app.vault.cachedRead(this.file);
       if (this.disposed) return;
       this.host.createDiv({
-        cls: "bases-feed-preview-notice",
+        cls: "bases-live-feed-preview-notice",
         text: "Inline editing unavailable. Select the title to edit this note.",
       });
       const preview = this.host.createDiv({ cls: "markdown-rendered" });
@@ -180,9 +180,9 @@ export class NoteEmbed extends Component {
       );
     } catch (error) {
       if (this.disposed) return;
-      console.error("Feed Bases could not display the note", error);
+      console.error("Live Feed could not display the note", error);
       this.host.createDiv({
-        cls: "bases-feed-error",
+        cls: "bases-live-feed-error",
         text: "Could not display this note. Select its title to open it.",
       });
     } finally {

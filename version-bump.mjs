@@ -1,17 +1,19 @@
-// Read version from package.json
-const packageJson = JSON.parse(await Bun.file("package.json").text());
-const targetVersion = packageJson.version;
+import { readFileSync, writeFileSync } from "node:fs";
 
-// read minAppVersion from manifest.json and bump version to target version
-const manifest = JSON.parse(await Bun.file("manifest.json").text());
-const { minAppVersion } = manifest;
-manifest.version = targetVersion;
-await Bun.write("manifest.json", JSON.stringify(manifest, null, "\t"));
+const read = (file) => JSON.parse(readFileSync(file, "utf8"));
+const write = (file, value) =>
+  writeFileSync(file, JSON.stringify(value, null, "\t") + "\n");
 
-// update versions.json with target version and minAppVersion from manifest.json
-// but only if the target version is not already in versions.json
-const versions = JSON.parse(await Bun.file("versions.json").text());
-if (!Object.hasOwnProperty.call(versions, targetVersion)) {
-  versions[targetVersion] = minAppVersion;
-  await Bun.write("versions.json", JSON.stringify(versions, null, "\t"));
+// npm has already written the new version to package.json.
+const { version } = read("package.json");
+
+const manifest = read("manifest.json");
+manifest.version = version;
+write("manifest.json", manifest);
+
+// versions.json maps each plugin version to the oldest supported Obsidian.
+const versions = read("versions.json");
+if (!Object.hasOwn(versions, version)) {
+  versions[version] = manifest.minAppVersion;
+  write("versions.json", versions);
 }

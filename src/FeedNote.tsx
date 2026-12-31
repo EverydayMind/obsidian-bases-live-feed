@@ -54,7 +54,7 @@ export function FeedNote({
     const note = new NoteEmbed(app, file, host);
     note.load();
     const placeholder = host.createDiv({
-      cls: "bases-feed-loading-placeholder",
+      cls: "bases-live-feed-loading-placeholder",
       text: "Loading…",
     });
 
@@ -78,7 +78,7 @@ export function FeedNote({
   return (
     <div
       ref={hostRef}
-      className={`bases-feed-entry-markdown${showProperties ? " show-properties" : ""}`}
+      className={`bases-live-feed-entry-markdown${showProperties ? " show-properties" : ""}`}
     />
   );
 }

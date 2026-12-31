@@ -115,30 +115,30 @@ export function FeedReactView({
   );
 
   if (!ordered.length) {
-    return <div className="bases-feed-empty">No notes to display</div>;
+    return <div className="bases-live-feed-empty">No notes to display</div>;
   }
 
   return (
     <>
-      <div className="bases-feed-sticky-header">{ordered[first]?.basename}</div>
-      <div className="bases-feed-list" style={{ height: list.getTotalSize() }}>
+      <div className="bases-live-feed-sticky-header">{ordered[first]?.basename}</div>
+      <div className="bases-live-feed-list" style={{ height: list.getTotalSize() }}>
         {rows.map((row) => {
           const file = ordered[row.index];
           return (
             <div
-              className="bases-feed-list-item"
+              className="bases-live-feed-list-item"
               key={row.key}
               data-index={row.index}
               ref={list.measureElement}
               style={
                 {
                   top: row.start,
-                  "--bases-feed-estimate": `${row.size}px`,
+                  "--bases-live-feed-estimate": `${row.size}px`,
                 } as CSSProperties
               }
             >
               <div
-                className="bases-feed-entry-header"
+                className="bases-live-feed-entry-header"
                 onContextMenu={(event) => {
                   event.preventDefault();
                   const menu = Menu.forEvent(event.nativeEvent);
@@ -146,7 +146,7 @@ export function FeedReactView({
                 }}
               >
                 <a
-                  className="bases-feed-entry-title"
+                  className="bases-live-feed-entry-title"
                   href="#"
                   onClick={(event) => {
                     event.preventDefault();
@@ -170,7 +170,7 @@ export function FeedReactView({
                 </a>
               </div>
               <div
-                className="bases-feed-entry-content"
+                className="bases-live-feed-entry-content"
                 onFocusCapture={() => setFocused({ file, index: row.index })}
                 onBlurCapture={(event) => {
                   if (!event.currentTarget.contains(event.relatedTarget)) {
