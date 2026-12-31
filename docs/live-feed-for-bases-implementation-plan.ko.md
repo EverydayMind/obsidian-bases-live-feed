@@ -1,372 +1,395 @@
 # Live Feed for Bases 구현 계획
 
-작성일 2026-12-31 · 기준 코드 Feed Bases 0.3.0 수정판 · 기준 실행 환경 Windows용 Obsidian 1.16.2 · Node 24.14.1
+작성·개정 2026-12-31 · 기준 코드 Feed Bases 0.3.0 수정판 · 기준 환경 Windows용 Obsidian 1.16.2, Tasks 8.7.0, Node 24.14.1
 
-**목표**는 검색 결과가 많아도 화면 안의 노트를 곧바로 Live Preview로 편집하면서 Tasks 완료 처리, 접기, 그룹화, 읽기 전환, 메타데이터, 긴 글 축소, 답글을 차례로 지원하는 것이다. 아래 체크박스는 앞으로 구현할 작업을 나타낸다. 이 문서의 이름·기본값·성능 기준은 제안이며 등록이나 배포를 완료했다는 의미가 없다.
+**목표**는 검색 결과가 많아도 화면 안의 노트를 바로 Live Preview로 편집하면서 Tasks 완료 처리, 접기, 그룹화, 읽기 전환, 메타데이터, 긴 글 축소, 답글을 차례로 지원하는 것이다. 체크박스는 앞으로 할 작업이다. 이름·기본값·성능 기준은 제안이며 등록이나 배포를 마쳤다는 뜻이 아니다.
 
-이 개정판은 실제 소스 코드([src/](../src/), [styles.css](../styles.css), [package.json](../package.json), [tsconfig.json](../tsconfig.json), [version-bump.mjs](../version-bump.mjs), [release.yml](../.github/workflows/release.yml))와 설치된 타입 정의(`obsidian` 1.11.4, `@codemirror/view` 6.38.6)를 대조해 구현 시 막히는 구조적 결함·API 계약·에지 케이스를 보완한 실행 명세다.
+이 개정판은 이전 계획의 가정을 소스, 타입 정의, Obsidian 1.16.2 실행 코드와 대조하고, 합성 보관함을 쓰는 격리된 Obsidian에서 시험한 결과를 반영했다. 근거는 다음과 같이 표시한다.
+
+- **[실측]** 격리된 Obsidian 1.16.2에서 실행하거나 해당 명령을 실행해 확인
+- **[코드]** 1.16.2 실행 코드나 설치된 라이브러리 소스에서 확인
+- **[미확인]** 구현 단계에서 확인할 항목
+
+## 0. 검토에서 바뀐 결정
+
+| # | 이전 계획의 가정 | 확인 결과 | 바뀐 설계 |
+|---|---|---|---|
+| 1 | 컨테이너의 캡처 단계 `keydown`으로 Tasks 단축키를 가로챈다 | 이벤트가 도달하지 않는다. Obsidian이 `window` 캡처 단계에서 먼저 처리하고 전파를 막는다. Tasks 명령이 아무 일도 하지 않아도 마찬가지다 **[실측]** | 같은 `window`에 캡처 리스너를 등록하고, Obsidian이 처리한 뒤 이어서 실행한다(1단계) |
+| 2 | `EditorView.findFromDOM(activeElement)`과 `WeakMap`으로 편집기를 찾는다 | `findFromDOM`은 안쪽 `.cm-content`부터 찾으므로 중첩 편집기를 잘못 고를 수 있다 **[코드]**. 피드 편집기에 포커스가 가면 `workspace.activeEditor`가 그 임베드가 된다 **[실측]** | 공개 API인 `editorCheckCallback`과 `Editor.transaction()`을 쓴다 |
+| 3 | 마지막 줄을 삭제할 때 앞 줄바꿈도 지운다 | Tasks는 마지막 줄의 내용만 비운다. 이전 표대로면 일반 탭과 결과가 달라진다 **[코드]** | Tasks 규칙을 그대로 따른다. 11개 사례에서 문서와 커서가 일치했다 **[실측]** |
+| 4 | `registerBasesView()`가 `false`이면 ID 충돌이다 | `false`는 Bases 코어 플러그인이 꺼졌다는 뜻이다. ID가 겹치면 `true`를 반환하고, 나중에 등록한 쪽을 끄면 **먼저 등록한 플러그인의 뷰까지 사라진다** **[실측]** | 등록 전에 같은 ID가 있는지 확인하고, 있으면 등록하지 않는다(0단계) |
+| 5 | `config.get("groupBy")`로 그룹 설정 여부를 안다 | 그룹을 설정해도 항상 `undefined`다 **[실측]** | `group.key === undefined`이면 미설정, `NullValue`이면 빈 값 그룹이다(3단계) |
+| 6 | 상태를 뷰 인스턴스에 두면 뷰별로 분리된다 | 같은 Base에서 같은 종류의 뷰 A와 B를 오가면 인스턴스를 재사용한다 **[실측]** | 상태를 `config.name`별로 보관하고 React `key`로도 쓴다 |
+| 7 | 재정렬을 `requestAnimationFrame` 한 번 미루면 클릭이 보존된다 | 마우스를 누르고 떼는 사이(시험 90ms)에 재정렬되어 클릭이 사라진다 **[실측]** | 포인터를 뗄 때까지 재정렬을 미룬다 |
+| 8 | 읽기 모드에 별도 `MarkdownRenderer` 래퍼, 링크 위임, 수정 감시, 세대 번호, 재귀 방지 모듈이 필요하다 | 현재 쓰는 임베드의 `showPreview(true)`가 입력 저장, 외부 수정 반영, 체크박스 저장을 처리한다 **[실측]** | 임베드를 그대로 두고 모드만 바꾼다. 모듈 두 개를 없앤다(4단계) |
+| 9 | 메타데이터에 이벤트 구독과 `useSyncExternalStore`가 필요하다 | 본문만 바뀌어도 `onDataUpdated()`가 호출된다 **[실측]** | 렌더할 때 `TFile.stat`과 캐시를 읽는다(5단계) |
+| 10 | `config.set()` 뒤에 로컬 리렌더가 필요하다 | 약 60ms 뒤와 파일 저장 뒤(약 2초)에 `onDataUpdated()`가 호출된다 **[실측]** | 별도 트리거를 두지 않는다 |
+| 11 | `shouldHide(config)`를 조건부 옵션에 쓸 수 있다 | 타입이 1.11.4의 `(config) => boolean`에서 1.16.0의 `() => boolean`으로 바뀌었다 **[코드]** | `shouldHide`를 쓰지 않는다 |
+| 12 | `[[...]]`와 별칭을 직접 파싱해 부모를 찾는다 | `frontmatterLinks`가 별칭을 분리한 링크를 준다 **[실측]** | 공개 캐시를 쓴다(7단계) |
+
+이전 계획에 없던 결함도 두 가지 찾았다.
+
+- **저장 직후 다시 열면 이전 내용이 잠깐 보인다.** 저장이 끝나기 전에 같은 노트의 편집기를 새로 만들면 디스크의 옛 내용을 읽는다. 접었다 바로 펼치거나 빠르게 스크롤할 때 생길 수 있다 **[실측]**. 2단계에서 고친다.
+- **읽기 모드에서 본문을 누르면 편집기가 열린다.** [note-embed.ts](../src/note-embed.ts#L109-L120)의 클릭 처리 때문이다 **[실측]**. 4단계에서 모드를 확인하게 한다.
 
 ## 1. 이름과 기존 플러그인 공존 방안
 
 | 항목 | 제안 | 적용 위치 |
 |---|---|---|
 | 플러그인 이름 | **Live Feed for Bases** | 플러그인 목록, README, 설정 |
-| 플러그인 ID | `bases-live-feed` | 새 배포본의 manifest, npm 패키지 이름, 보관함 설치 폴더 |
-| Bases 메뉴 표시명 | **Live Feed** | 뷰 선택 메뉴에서 기존 **Feed**와 구분 |
-| Bases 뷰 ID | `bases-live-feed-view` | 뷰 등록, `BasesView.type`, 새 뷰의 `type`, CSS 선택자 |
-| 스타일 범위 | `.bases-live-feed-*` 및 `--bases-live-feed-*` | 루트, 내부 요소, CSS 변수, DOM 탐색 선택자 |
-| 첫 명령 ID | `toggle-task-done` | 전체 명령 ID는 `bases-live-feed:toggle-task-done` |
+| 플러그인 ID | `bases-live-feed` | manifest, npm 패키지 이름, 설치 폴더 |
+| Bases 메뉴 표시명 | **Live Feed** | 기존 **Feed**와 구분 |
+| Bases 뷰 ID | `bases-live-feed-view` | 뷰 등록, `BasesView.type`, CSS의 `data-view-type` |
+| 스타일 범위 | `.bases-live-feed-*`, `--bases-live-feed-*` | 모든 요소, CSS 변수, DOM 선택자 |
+| 첫 명령 ID | `toggle-task-done` | 전체 ID는 `bases-live-feed:toggle-task-done` |
 
-이름에서 **Live**는 본문을 곧바로 편집할 수 있다는 뜻이며 **for Bases**는 검색 결과를 표시하는 위치를 알려 준다. 플러그인 ID는 설치 폴더와 업데이트 경로를 결정하고, 뷰 ID는 기존 Bases 문서가 어떤 뷰를 열지 결정한다. 두 값은 따로 관리한다.
+플러그인 ID는 설치 폴더와 업데이트 경로를, 뷰 ID는 `.base` 문서가 열 뷰를 결정한다. 배포 후에는 둘 다 바꾸지 않는다.
 
 ### 중복 확인 기록
 
-2026-12-31에 확인한 [공식 플러그인 목록 12,542개](https://github.com/obsidianmd/obsidian-releases/blob/c575b071574ab5e1e22ceca3a79bd60416a2b3a0/community-plugins.json), [테마 목록 1,237개](https://github.com/obsidianmd/obsidian-releases/blob/c575b071574ab5e1e22ceca3a79bd60416a2b3a0/community-css-themes.json), [삭제된 플러그인 목록](https://github.com/obsidianmd/obsidian-releases/blob/c575b071574ab5e1e22ceca3a79bd60416a2b3a0/community-plugins-removed.json)에서 대소문자·공백·하이픈 등의 차이를 제거해 이름과 ID를 대조했다. 일치 항목은 없었다. GitHub의 [공개 저장소](https://github.com/search?q=%22bases-live-feed%22+in%3Aname%2Cdescription%2Creadme&type=repositories)와 [등록 요청](https://github.com/obsidianmd/obsidian-releases/pulls?q=is%3Apr+%22bases-live-feed%22)에서도 같은 후보를 찾지 못했다.
+2026-12-31에 확인한 [공식 플러그인 목록 12,542개](https://github.com/obsidianmd/obsidian-releases/blob/c575b071574ab5e1e22ceca3a79bd60416a2b3a0/community-plugins.json), [테마 목록 1,237개](https://github.com/obsidianmd/obsidian-releases/blob/c575b071574ab5e1e22ceca3a79bd60416a2b3a0/community-css-themes.json), [삭제된 플러그인 목록](https://github.com/obsidianmd/obsidian-releases/blob/c575b071574ab5e1e22ceca3a79bd60416a2b3a0/community-plugins-removed.json)에서 대소문자·공백·하이픈 차이를 제거해 이름과 ID를 대조했고 일치 항목은 없었다. GitHub의 [공개 저장소](https://github.com/search?q=%22bases-live-feed%22+in%3Aname%2Cdescription%2Creadme&type=repositories)와 [등록 요청](https://github.com/obsidianmd/obsidian-releases/pulls?q=is%3Apr+%22bases-live-feed%22)에서도 찾지 못했다. (이전 판의 기록이며 이번 개정에서 다시 조회하지 않았다.)
 
-[공식 명명 규칙](https://docs.obsidian.md/Reference/Manifest)에 맞춘 후보이며 이름이 예약되지는 않는다. 비공개·미등록 플러그인과 모든 외부 뷰 ID를 확인할 수 없으므로 첫 배포 직전에 다시 검색한다. 이름을 선점당한 경우의 예비안은 **Leafstream for Bases**와 `leafstream-bases`다. 배포 후에는 채택한 ID를 유지한다.
+[공식 명명 규칙](https://docs.obsidian.md/Reference/Manifest)에 맞춘 후보이고 이름이 예약되지는 않는다. 첫 배포 직전에 다시 검색한다. 예비안은 **Leafstream for Bases**와 `leafstream-bases`다.
 
-### 0단계 · 개발 시작 전 준비 (리브랜딩·툴체인 정비)
+### 0단계 · 새 프로젝트와 도구 정비
 
-- [ ] 현재 소스와 배포본을 기준점으로 보존한다. 독립 배포용 작업 사본에서 새 이름과 ID를 적용한다. 원본의 `feed-bases` 설치 폴더와 [원저작자의 MIT 고지](../LICENSE)를 유지한다.
-- [ ] 새 사본에서 `manifest.json`, `package.json`, `package-lock.json`, `versions.json`, `README.md`, 알림 문구와 설치 경로를 맞춘다. 기존 저장소를 설치하는 BRAT 안내를 새 배포 경로와 구별한다.
-- [ ] 아래 **치환 대상 전수 목록**을 빠짐없이 변경한다. 기존 `feed`를 별칭으로 등록하지 않는다.
+**기준점**
 
-| 파일 | 기존 식별자·문구 | 변경 대상 |
-|---|---|---|
-| [src/feed-view.tsx](../src/feed-view.tsx) | `FeedViewType = "feed"` | `"bases-live-feed-view"` |
-| [src/feed-view.tsx](../src/feed-view.tsx) | `onPluginDisabled()` 문구 `"Reopen this base after enabling Feed Bases."` | `"Reopen this base after enabling Live Feed for Bases."` |
-| [src/feed-view.tsx](../src/feed-view.tsx) | `.bases-feed-container`, `.bases-feed-empty`, `.bases-feed-entry-content` | `.bases-live-feed-*` |
-| [src/FeedReactView.tsx](../src/FeedReactView.tsx) | `.bases-feed-*`, `--bases-feed-estimate` | `.bases-live-feed-*`, `--bases-live-feed-estimate` |
-| [src/FeedNote.tsx](../src/FeedNote.tsx) | `.bases-feed-loading-placeholder`, `.bases-feed-entry-markdown` | `.bases-live-feed-*` |
-| [src/note-embed.ts](../src/note-embed.ts) | `.bases-feed-embed`, `.bases-feed-container`(Esc 핸들러), `.bases-feed-preview-notice`, `.bases-feed-error` | `.bases-live-feed-*` |
-| [src/note-embed.ts](../src/note-embed.ts) | `console.warn`/`console.error` 접두사 `"Feed Bases ..."` | `"Live Feed for Bases ..."` |
-| [styles.css](../styles.css) | `.bases-embed > .bases-view[data-view-type="feed"]`, 모든 `.bases-feed-*`, `--bases-feed-estimate` | `data-view-type="bases-live-feed-view"`, `.bases-live-feed-*`, `--bases-live-feed-estimate` |
-| [src/main.ts](../src/main.ts) | `name: "Feed"` | `name: "Live Feed"` |
+- [x] 이 폴더에 Git 저장소를 만들고 원본 상태를 첫 커밋과 `baseline-0.3.0` 태그로 남겼다.
+- [ ] 새 플러그인은 이 저장소를 새 폴더에 `git clone`해서 시작한다. 이력이 이어지고 원본 폴더는 그대로 남는다.
+- [ ] 원격에 올릴 때 `baseline-0.3.0` 태그는 푸시하지 않는다. 현재 `release.yml`은 모든 태그에서 릴리스 초안을 만든다.
+- [ ] 원본 `feed-bases` 설치 폴더와 [원저작자의 MIT 고지](../LICENSE)를 유지한다.
 
-- [ ] `registerBasesView()`는 `obsidian.d.ts` 기준 `boolean`을 반환한다. 반환값이 `false`이면 `console.error`와 `Notice`로 원인을 **1회만** 표시하고 해당 등록을 중단한다.
-- [ ] **저장소 툴체인 결함 해소**:
-  - [version-bump.mjs](../version-bump.mjs)가 `Bun.file`/`Bun.write`를 호출하지만 [package.json](../package.json)의 `version` 스크립트는 `node version-bump.mjs`이므로 Node 환경에서 즉시 크래시한다. `node:fs`(`readFileSync`/`writeFileSync`)로 교체한다.
-  - [release.yml](../.github/workflows/release.yml)의 `oven-sh/setup-bun` 및 `bun install`/`bun run build`를 `actions/setup-node` + `npm ci` + `npm run build`로 통일하고, 독립 배포 사본에서 `bun.lock`을 제거한다.
-  - [package.json](../package.json)의 `"obsidian": "latest"`를 검증한 명시적 버전으로 고정한다(아래 API 버전 항목 참조).
-- [ ] **단위 테스트 실행 구조(`npm test`) 확정**:
-  - Node 24와 기존 `esbuild`를 사용해 `tests/**/*.test.ts`를 임시 출력(예: `dist-test/` 또는 `os.tmpdir()` 하위)으로 번들하고 `node --test`로 실행한다. `obsidian` 런타임에 의존하지 않는 순수 모듈(`src/model/*`, `src/integrations/tasks-transform.ts`, `src/view-options.ts` 파서 등)을 테스트 대상으로 삼는다.
-  - [tsconfig.json](../tsconfig.json)의 `include`를 `["src/**/*.ts", "src/**/*.tsx", "tests/**/*.ts"]`로 정리하고 `exclude: ["node_modules", "main.js", "dist", "dist-test"]`를 추가해 `tsc -noEmit`과 충돌하지 않게 한다.
-- [ ] 테스트 보관함에 두 플러그인을 함께 설치한다. 기존 Base에서 **Feed** 뷰를 복제하고 복제본만 **Live Feed**로 바꾼다. 필터·정렬·표시 속성·`showProperties` 보존 여부를 확인한다. 뷰 전환이 옵션을 초기화하면 복제본에만 다시 적용한다. 보관함 전체의 `.base`와 Markdown 코드 블록을 자동 치환하지 않는다.
-- [ ] 새 뷰를 비활성화해도 기존 **Feed**가 열리는지 확인한다. 기존 뷰로 돌아가는 것이 화면 복구 절차다. 노트에 저장한 편집과 사용자가 만든 답글은 유지한다.
+**이름 치환**
 
-## 2. 구현 순서와 공통 아키텍처 계약
-
-각 단계가 끝날 때 아래의 완료 조건과 공통 검증을 통과한 빌드를 남긴다. 다음 단계가 이전 단계의 편집·탐색 기능에 영향을 주면 해당 검증을 반복한다.
-
-| 순서 | 기능 | 중심 작업 | 최초 사용 시 동작 |
-|---|---|---|---|
-| 1 | Tasks 완료 전환 | 포커스 편집기와 Tasks API 연결, 순수 줄 변환기, 단축키 어댑터 | Tasks가 사용 가능할 때만 명령 활성화 |
-| 2 | 노트별 접기 | `WeakMap<TFile, string>` 안정 키 전환, 행 상태와 편집기 수명 분리 | 모두 펼침 |
-| 3 | Bases 기본 그룹화 | `FeedRow` 판별 유니온, 그룹 헤더·노트 통합 가상 목록, 그룹 기준 포커스 보류 | Base의 그룹 설정 따름 |
-| 4 | 전체 읽기·편집 전환 | 본문 렌더러 전환, dirty 스냅샷 보호, 공유 재귀 방지, 디바운스 갱신 | Live Preview |
-| 5 | 생성일·수정일·태그 | 뷰 단위 단일 이벤트 구독 + 파일별 경량 메타데이터 갱신 | 세 항목 모두 숨김 |
-| 6 | 긴 글 높이 제한 | 읽기 모드 전용 클리핑 분리 DOM, `ResizeObserver` 히스테리시스 | 제한 없음 |
-| 7 | 답글·스레드 | 원자적 파일 생성, 순환·체인 평탄화 순수 알고리즘 | 사용자가 켤 때 활성화 |
-
-### 목표 모듈 구조 (`src/`)
-
-`main.ts`를 최소화하고 각 파일을 200~300줄 이내의 단일 책임 모듈로 유지한다.
-
-| 파일 | 책임 |
+| 파일 | 바꿀 항목 |
 |---|---|
-| `src/main.ts` | 플러그인 생명주기(`onload`/`onunload`), 뷰 등록(실패 1회 알림), 설정 탭·명령 등록 |
-| `src/settings.ts` | 전역 설정 인터페이스·기본값·`loadData()`/`saveData()` 검증·설정 탭 (`reuseTasksHotkey` 등) |
-| `src/view-options.ts` | `BasesViewRegistration.options()` 선언, `BasesViewConfig` 파서/기본값 일람 |
-| `src/feed-view.tsx` | `BasesView` 구현, React 루트·`PageUp`/`PageDown`·키보드 포커스·뷰 단위 이벤트 구독 관리 |
-| `src/FeedReactView.tsx` | TanStack Virtual 오케스트레이션, `PinnedFocusAnchor`, sticky header + 우측 액션 바 |
-| `src/FeedNote.tsx` | 편집기/읽기 본문 생성 대기열(`createEditorQueue`) 및 모드 전환 수명 관리 |
-| `src/note-embed.ts` | 비공개 `MarkdownEmbed`/`embedRegistry` 접근 격리, `EditorView` 바인딩 등록/해제, `dirty`/저장 |
-| `src/render/reading-note.ts` | `MarkdownRenderer.render()` 래퍼, 링크 위임·호버, 읽기 전용 체크박스 처리, 세대 번호 |
-| `src/render/recursion-guard.ts` | `NoteEmbed`와 `ReadingNoteRenderer`가 공유하는 `renderedFiles: WeakMap<Element, TFile>` |
-| `src/model/stable-file-id.ts` | `WeakMap<TFile, string>` 기반 안정 파일 식별자(`getStableFileId`) |
-| `src/model/feed-rows.ts` | `FeedRow` 유니온 타입, 그룹 키 정규화, 정렬·접기·스레드 반영 평탄화 순수 함수 |
-| `src/model/threads.ts` | `live_feed_parent` 파싱 결과 기반 1단계 스레드·순환 검출 순수 알고리즘 |
-| `src/integrations/tasks.ts` | 비공개 `app.plugins` 기반 Tasks API v1 접근 어댑터 |
-| `src/integrations/tasks-transform.ts` | 순수 줄 교체·삭제·반복 작업·커서 계산 및 CodeMirror 트랜잭션 생성 |
-| `src/integrations/hotkeys.ts` | 비공개 `app.hotkeyManager` 조회·매칭·충돌 검사 격리 어댑터 |
-| `src/commands/toggle-task.ts` | `toggle-task-done` 명령 구현 및 `checkCallback` |
-| `src/commands/create-reply.ts` | 답글 파일명 생성·중복 회피·`stringifyYaml`·`vault.create` 원자 생성 |
-| `src/ui/NoteHeader.tsx` | 제목 링크·접기 버튼·우클릭·호버 프리뷰·(7단계) 답글 버튼 |
-| `src/ui/GroupHeader.tsx` | 그룹명·건수·그룹 접기 버튼 |
-| `src/ui/NoteMeta.tsx` | 생성일·수정일·태그 한 줄 표시 (per-file 경량 구독) |
-| `src/ui/ExpandableBody.tsx` | 읽기 모드 본문 클리핑·바깥 토글 버튼·`ResizeObserver` 히스테리시스 |
-| `src/ui/ReplyDialog.tsx` | 답글 작성 모달 (원문·저장 폴더·파일명·내용·생성/취소) |
+| [feed-view.tsx](../src/feed-view.tsx) | `FeedViewType`, `bases-feed-container`, `bases-feed-empty`, `bases-feed-entry-content`, 비활성화 안내 문구 |
+| [FeedReactView.tsx](../src/FeedReactView.tsx) | `bases-feed-*` 클래스 전부, `--bases-feed-estimate` |
+| [FeedNote.tsx](../src/FeedNote.tsx), [note-embed.ts](../src/note-embed.ts) | `bases-feed-*` 클래스, Esc 처리의 `.bases-feed-container` 선택자, `Feed Bases` 로그 문구 |
+| [styles.css](../styles.css) | `data-view-type="feed"`, `.bases-feed-*`, `--bases-feed-estimate` |
+| [main.ts](../src/main.ts) | `name: "Feed"` |
+| `manifest.json`, `package.json`, `package-lock.json`, `versions.json`, `README.md` | 이름, ID, 버전, 설치 경로, BRAT 안내 |
+| `AGENTS.md` | 이름과 구조 설명. 현재 문서는 없어진 `LazyMarkdownHost`와 20개 단위 로딩을 설명한다 |
 
-### 공통 설계 불변식
+- [ ] 다음 검색 결과가 원본 출처 표기만 남는지 확인한다. 기존 `feed`를 별칭으로 등록하지 않는다.
 
-1. **가상 목록과 생성 대기열 유지**: [FeedReactView.tsx](../src/FeedReactView.tsx)의 TanStack Virtual과 [FeedNote.tsx](../src/FeedNote.tsx)의 생성 대기열을 유지한다. 기본 범위는 화면에 보이는 행, 위아래 한 행씩(`overscan: 1`), 그리고 현재 입력 중인 행이다. 한 프레임에 편집기 생성을 최대 한 건 시작한다. 결과 개수에 따라 전체를 읽기 모드로 바꾸지 않는다.
-2. **안정적 파일 식별자 (`WeakMap<TFile, string>`)**: 현재 [FeedReactView.tsx](../src/FeedReactView.tsx)의 `getItemKey: (i) => ordered[i].path`는 파일 이름 변경(rename) 시 키가 바뀌어 편집기 재마운트와 상태 유실을 유발한다. `src/model/stable-file-id.ts`에서 `WeakMap<TFile, string>`으로 단조 증가 ID(`f1`, `f2`, …)를 부여해 `getItemKey`, `collapsedFileIds`, `expandedBodyIds`, `PinnedFocusAnchor`에 공통 사용한다.
-3. **가상 목록 행 판별 유니온 (`FeedRow`) 및 동적 `estimateSize`**:
-   ```ts
-   type FeedRow =
-     | {
-         kind: "group-header";
-         key: string;          // 정규화된 고유 그룹 키
-         groupKey: string;
-         label: string;
-         hasKey: boolean;
-         count: number;        // 그룹 내 전체 Markdown 노트 수 (원문+답글)
-         collapsed: boolean;
-         ephemeral?: boolean;  // 편집 중 보류로만 남아 있는 임시 헤더 여부
-       }
-     | {
-         kind: "note";
-         key: string;          // getStableFileId(file)
-         fileId: string;
-         file: TFile;
-         groupKey: string;
-         depth: 0 | 1;         // 7단계: 원문/독립 0, 답글 1
-         parentFileId?: string;
-         replyCount: number;
-         collapsed: boolean;
-       };
-   ```
-   - `estimateSize(index)`는 `group-header` ≈ `40px`, 접힌 `note` ≈ `48px`, 펼친 `note` ≈ `280px`로 분기한다.
-4. **포커스 보류 (`PinnedFocusAnchor`)와 클릭 유실 방지**:
-   - 기존 인덱스 기반 `splice(focused.index, 0, focused.file)`는 그룹화·스레드 도입 시 노트를 다른 그룹에 잘못 끼워 넣는다. `{ file, fileId, groupKey, indexInGroup }` 기준으로 포커스 이탈 시까지 **원래 그룹과 그 안의 상대 위치에 1회만 고정**한다. 해당 그룹에 다른 노트가 없어져도 포커스가 떠날 때까지 `ephemeral: true` 헤더를 유지한다.
-   - `mtime` 정렬 뷰에서 입력 직후 접기 버튼·제목 링크·상단 버튼을 클릭할 때 `blur`가 `click`보다 먼저 발생해 행이 재정렬되면 클릭이 씹힌다(missed click). 헤더/액션 버튼에서 `onPointerDown`으로 pending click을 표시하거나 재정렬을 `requestAnimationFrame` 한 틱 뒤(클릭 이벤트 종료 후)로 지연해 클릭을 보존한다.
-   - 필터에서 제외되거나 삭제된 파일은 `ordered`에서 즉시 제거하고 `PinnedFocusAnchor`를 초기화한다.
-5. **뷰 옵션 (`src/view-options.ts`)과 상단 액션 바 계약**:
+  ```bash
+  rg -n 'bases-feed-|feed-bases|Feed Bases|"feed"' src styles.css manifest.json package.json README.md AGENTS.md
+  ```
 
-   | 키 | 옵션 타입 | 기본값 | 파서·비고 |
-   |---|---|---|---|
-   | `displayMode` | `dropdown` (`"live"`, `"reading"`) | `"live"` | 허용값 외 `"live"` 폴백 |
-   | `showProperties` | `toggle` | `false` | 기존 옵션 유지 |
-   | `showCreated` | `toggle` | `false` | `showProperties`와 독립 |
-   | `showModified` | `toggle` | `false` | `showProperties`와 독립 |
-   | `showTags` | `toggle` | `false` | `showProperties`와 독립 |
-   | `readingMaxHeight` | `dropdown` (`"0"`, `"320"`, `"480"`, `"720"`) | `"0"` | 문자열 → 숫자 파서(`0 | 320 | 480 | 720`); `shouldHide` 사용 여부 검토 |
-   | `enableThreads` | `toggle` | `false` | 7단계 스레드 활성화 |
+**뷰 등록**
 
-   - `BasesViewConfig`는 직렬화·역직렬화되므로 모든 옵션 파서는 알 수 없는 값/누락 값을 기본값으로 안전하게 정규화한다.
-   - 상단 모드 토글 등 뷰 액션은 `.bases-live-feed-sticky-header` 우측 액션 영역에 배치해 sticky 높이가 리스트 오프셋과 항상 일치하도록 한다. 버튼에서 `config.set()`을 호출한 뒤 Obsidian이 `onDataUpdated()`를 즉시 호출하지 않는 경우에 대비해 로컬 리렌더 트리거를 함께 연결한다.
-   - 접힘(`collapsedFileIds`), 그룹 접힘(`collapsedGroupKeys`), 본문 확장(`expandedBodyIds`), 포커스(`PinnedFocusAnchor`)는 각 뷰 인스턴스 메모리에만 둔다.
-6. **스크롤 앵커 보정 정책**:
-   - 기본(타이핑 중): `item.end <= scrollOffset`일 때만 스크롤 보정해 뷰포트 상단에 걸친 긴 노트 입력 시 화면이 튀지 않게 한다.
-   - 예외(명시적 접기/펼치기, 그룹 접기/펼치기, 모드 전환, 긴 글 접기): 조작한 행이 뷰포트 상단에 걸쳐 있거나 위쪽에 있는 경우 해당 행 상단(또는 기준 노트)이 화면 밖으로 튀지 않도록 1회 스크롤 오프셋을 보정한다.
-7. **비공개 API 격리 매트릭스**:
+- [ ] 등록 전에 비공개 `app.internalPlugins.getEnabledPluginById("bases")?.getRegistration?.(viewId)`를 확인한다. 값이 있으면 등록하지 않고 `Notice`를 한 번 표시한다. 등록한 뒤에는 되돌릴 수 없다(표 #4).
+- [ ] `registerBasesView()`가 `false`이면 "Bases 코어 플러그인을 켠 뒤 이 플러그인을 다시 켜세요"라는 취지로 한 번 안내한다.
 
-   | 비공개 API | 격리 파일 | 런타임 능력 검사 | 실패 시 폴백 |
-   |---|---|---|---|
-   | `app.embedRegistry` | `src/note-embed.ts` | `getEmbedCreator` 또는 `embedByExtension?.md` 존재 여부 | 읽기 미리보기 + 원문 열기 안내 |
-   | `MarkdownEmbed` (`loadFile`, `showEditor`, `getMode`, `requestSave`, `editMode.cm`) | `src/note-embed.ts` | 각 메서드·속성 타입 확인 및 `try/catch` | 해당 카드만 읽기 미리보기 + 원문 열기 안내 |
-   | `app.plugins.plugins["obsidian-tasks-plugin"]?.apiV1` | `src/integrations/tasks.ts` | `executeToggleTaskDoneCommand`가 함수인지 매 호출 확인 | 명령 비활성화(no-op) |
-   | `app.hotkeyManager` (`getHotkeys`, `getDefaultHotkeys`, `bakedHotkeys`) | `src/integrations/hotkeys.ts` | 메서드 존재 및 반환 배열 타입 확인 | 자동 키 재사용 비활성 + **설정 → 단축키** 수동 지정 안내 |
+**도구**
 
-8. **API 타입 및 `minAppVersion` 정책**:
-   - 실행 환경 1.16.2와 현재 설치된 타입 패키지 1.11.4를 구분한다. 새 사본에서 [공개 타입 1.16.0](https://github.com/obsidianmd/obsidian-api/blob/3dd534d82a0bba0cc383657c95d83fa351646d72/obsidian.d.ts)으로 별도 빌드를 확인하고 `package.json`의 `obsidian` 버전을 고정한다.
-   - 현재 `obsidian.d.ts` 기준으로 `BaseOption.shouldHide`와 `BasesView.createFileForView`는 `@since 1.10.2`다. `minAppVersion: "1.10.0"`을 유지하려면 이 두 API를 쓰지 않거나, 사용 시 `minAppVersion`을 `"1.10.2"`(또는 실시험 통과 하한 버전)로 올린다.
+- [ ] [version-bump.mjs](../version-bump.mjs)의 `Bun.file`·`Bun.write`를 `node:fs`로 바꾼다. 현재는 `ReferenceError: Bun is not defined`로 실패한다 **[실측]**.
+- [ ] `obsidian`을 `1.16.0`으로 고정한다. 현재 `latest`로 적혀 있지만 잠금 파일은 1.11.4다. 기존 소스는 두 버전에서 모두 타입 검사를 통과한다 **[실측]**.
+- [ ] `package.json`에 `"test": "node scripts/test.mjs"`와 `"lint": "eslint src tests --ext .ts,.tsx"`를 추가한다. 테스트 실행기는 [부록 A-5](#a-5-테스트-실행기-scriptstestmjs)를 쓴다.
+- [ ] `tsconfig.json`의 `include`를 `["src/**/*.ts", "src/**/*.tsx", "tests/**/*.ts"]`로 바꾼다.
+- [ ] `bun.lock`을 지우고 [release.yml](../.github/workflows/release.yml)의 빌드 단계를 다음으로 바꾼다.
+
+  ```yaml
+  - uses: actions/checkout@v4
+  - uses: actions/setup-node@v4
+    with: { node-version: 24, cache: npm }
+  - run: npm ci
+  - run: npm test
+  - run: npm run build
+  - name: Check that the tag matches the manifest
+    run: test "$GITHUB_REF_NAME" = "$(node -p "require('./manifest.json').version")"
+  ```
+
+- [ ] `minAppVersion`은 실제로 시험한 가장 낮은 버전으로 정한다. 비공개 API에 의존하므로 타입의 `@since`만으로 정하지 않는다. 첫 배포의 기본값은 `1.16.0`이고, README에 시험 기록이 있는 1.14.4에서 전체 회귀 시험을 통과하면 낮춘다.
+
+**완료 조건** — `npm ci`, `npm run lint`, `npm test`, `npm run build`가 통과한다. 같은 보관함에서 **Feed**와 **Live Feed**가 함께 열리고, 한쪽을 꺼도 다른 쪽이 남는다. 기존 Base의 **Feed** 뷰를 복제해 복제본만 **Live Feed**로 바꾸고 필터·정렬·표시 속성·`showProperties`가 유지되는지 기록한다. 보관함 전체의 `.base`나 코드 블록은 자동으로 바꾸지 않는다.
+
+## 2. 구현 순서와 공통 계약
+
+| 단계 | 기능 | 선행 단계 | 최초 동작 |
+|---|---|---|---|
+| 1 | Tasks 완료 전환 | 0 | Tasks가 켜져 있을 때만 사용 가능 |
+| 2 | 노트별 접기 | 0 | 모두 펼침 |
+| 3 | Bases 그룹화 | 2 | Base의 그룹 설정을 따름 |
+| 4 | 읽기·편집 전환 | 0 | Live Preview |
+| 5 | 생성일·수정일·태그 | 0 | 모두 숨김 |
+| 6 | 긴 글 높이 제한 | 4 | 제한 없음 |
+| 7 | 답글·스레드 | 2, 3 | 사용자가 켤 때 활성화 |
+
+**배포 단위**는 0~4단계를 첫 공개판, 5~6단계를 두 번째, 7단계를 세 번째로 나누기를 권한다. 7단계만 노트 파일을 새로 만들므로 앞 단계가 안정된 뒤 내보낸다. 각 단계는 4장의 공통 검증을 통과한 빌드로 끝낸다.
+
+### 모듈 구조
+
+| 파일 | 책임 | 단계 |
+|---|---|---|
+| `src/main.ts` | 생명주기, 뷰·명령·설정 탭 등록 | 0 |
+| `src/view-options.ts` | 뷰 옵션 선언과 값 정규화 | 0 |
+| `src/feed-view.tsx` | `BasesView` 구현, 뷰 이름별 상태, React 루트, 키보드 탐색 | 0, 2, 3 |
+| `src/FeedReactView.tsx` | 가상 목록, 포커스 고정, 상단 표시줄 | 2~4 |
+| `src/FeedNote.tsx` | 편집기 생성 대기열, 모드 전달 | 4 |
+| `src/note-embed.ts` | 비공개 임베드 접근, 저장, 모드 전환, 재귀 방지 | 1, 2, 4 |
+| `src/settings.ts` | `reuseTasksHotkey` 저장과 설정 탭 | 1 |
+| `src/commands/toggle-task.ts` | Tasks 완료 명령과 단축키 연결 | 1 |
+| `src/integrations/tasks-transform.ts` | 줄 편집과 커서 계산(순수 함수) | 1 |
+| `src/integrations/hotkeys.ts` | 비공개 단축키 목록 조회 | 1 |
+| `src/model/stable-file-id.ts` | `WeakMap<TFile, string>` 식별자 | 2 |
+| `src/model/feed-rows.ts` | 행 생성, 포커스 고정(순수 함수) | 2, 3, 7 |
+| `src/model/tags.ts` | 태그 중복 제거(순수 함수) | 5 |
+| `src/model/overflow.ts` | 높이 제한 판정(순수 함수) | 6 |
+| `src/model/threads.ts`, `src/model/reply.ts` | 스레드 평탄화, 답글 파일명·본문(순수 함수) | 7 |
+| `src/ui/NoteHeader.tsx`, `GroupHeader.tsx`, `NoteMeta.tsx`, `ExpandableBody.tsx` | 화면 요소 | 2, 3, 5, 6 |
+| `src/ui/reply-modal.ts` | Obsidian `Modal` 기반 답글 작성창 | 7 |
+
+`src/model/`에는 `obsidian`을 값으로 가져오는 코드를 두지 않는다(`import type`은 가능). 테스트할 계산은 `.tsx`가 아니라 이 폴더에 둔다.
+
+`FeedView`에 `isGroupCollapsed`, `toggleGroupCollapsed`, `createGroupHeadingEl`, `onGroupCollapsedChange`, `createTransaction`, `updateProperty`, `createRenderer`, `getEphemeralState`, `onResize`라는 멤버를 만들지 않는다. 1.16.2의 `BasesView`에 이미 있는 비공개 메서드여서 의도치 않게 덮어쓴다 **[실측]**.
+
+### 공통 불변식
+
+1. **편집기 수** — 화면에 보이는 행, 위아래 한 행씩(`overscan: 1`), 입력 중인 행만 유지한다. 한 프레임에 편집기 생성을 최대 한 건 시작한다. 결과 수에 따라 모드를 바꾸지 않는다.
+
+2. **파일 식별자** — `getItemKey`를 경로 대신 `getStableFileId(file)`로 바꾼다. 이름을 바꿔도 Obsidian은 같은 `TFile`을 유지한다 **[실측]**. 삭제 후 다시 만든 파일은 새 파일로 본다.
+
+3. **상태의 범위** — 접은 노트, 접은 그룹, 펼친 본문을 `Map<뷰 이름, ViewState>`로 `FeedView`에 둔다. `<FeedReactView key={config.name} …>`로 렌더해 뷰를 바꾸면 포커스 고정과 높이 캐시를 초기화하고 맨 위로 이동한다. 상태는 메모리에만 두며 탭을 닫거나 뷰 이름을 바꾸면 사라진다.
+
+4. **행 모델** — [부록 A-3](#a-3-행-모델과-포커스-고정-srcmodelfeed-rowsts)의 `FeedRow`를 쓴다. 예상 높이는 그룹 40px, 접힌 노트 48px, 펼친 노트 280px이다.
+
+5. **포커스 고정** — 입력 중인 노트는 `{ file, groupId, groupLabel, groupIndex, index }`로 원래 그룹과 위치에 둔다(부록 A-3의 `applyPin`). 가상 목록에서는 인덱스가 아니라 행 키로 찾는다. 필터에서 빠지거나 삭제된 노트는 바로 제거하고 고정을 푼다.
+
+6. **고정 해제 시점** — `blur`가 일어나도 포인터가 눌려 있으면 고정을 유지한다. `pointerup`이나 `pointercancel` 뒤 `setTimeout(0)`에 해제하면 `click`이 먼저 처리된다 **[실측]**. 제목 링크, 버튼, 다른 카드의 본문 클릭에 모두 적용한다. 창 전체가 포커스를 잃은 경우(`doc.activeElement`가 여전히 편집기 안)에는 고정을 풀지 않는다 **[미확인]**.
+
+7. **스크롤 보정** — 입력 중에는 지금처럼 화면 위로 완전히 벗어난 행의 높이 변화만 보정한다. 접기·펼치기는 조작한 행의 상단이 화면 위로 벗어나 있을 때 그 행의 시작 위치로 이동한다. 모드 전환은 이전 모드의 높이 캐시가 모두 틀려지므로 `list.measure()`로 비우고, 기준 행 시작점과의 거리를 복원한다.
+
+8. **설정 저장** — `config.set()`은 `.base` 파일이나 Base 코드 블록에 기록된다 **[실측]**. 같은 Base를 연 다른 탭에도 적용되고 동기화 대상이 된다. 접힘처럼 자주 바뀌는 상태에는 쓰지 않는다.
+
+### 뷰 옵션
+
+| 키 | 종류 | 기본값 | 단계 |
+|---|---|---|---|
+| `showProperties` | toggle | `false` | 기존 |
+| `displayMode` | dropdown `live`, `reading` | `live` | 4 |
+| `showCreated`, `showModified`, `showTags` | toggle | `false` | 5 |
+| `readingMaxHeight` | dropdown `0`, `320`, `480`, `720` | `0` | 6 |
+| `enableThreads` | toggle | `false` | 7 |
+
+모든 값은 `view-options.ts`에서 정규화하고 알 수 없는 값은 기본값으로 바꾼다. 해당 단계가 끝나기 전에는 옵션을 노출하지 않는다.
+
+### 비공개 API
+
+| API | 격리 위치 | 사용할 수 없을 때 |
+|---|---|---|
+| `app.embedRegistry`, 임베드의 `loadFile`, `showEditor`, `showPreview`, `getMode`, `requestSave`, `savePromise`, `editMode.cm` | `note-embed.ts` | 기존 읽기 미리보기와 원문 열기 안내 |
+| `app.plugins.plugins["obsidian-tasks-plugin"].apiV1` | `toggle-task.ts` | 명령을 사용할 수 없음으로 표시 |
+| `app.commands.commands` | `toggle-task.ts`, `hotkeys.ts` | 단축키 재사용만 중단 |
+| `app.hotkeyManager`의 `bake`, `bakedHotkeys`, `bakedIds`, `Keymap.isMatch` | `hotkeys.ts` | 단축키 재사용만 중단. **설정 → 단축키**에서 전용 명령에 키 지정 |
+| `app.internalPlugins` | `main.ts` | 중복 확인을 생략하고 등록 |
 
 ## 3. 단계별 작업과 완료 조건
 
 ### 1단계 · Tasks 완료 전환
 
-**작업 파일** — `src/integrations/tasks.ts`, `src/integrations/tasks-transform.ts`, `src/integrations/hotkeys.ts`, `src/commands/toggle-task.ts`, `src/note-embed.ts`, `src/main.ts`, `src/settings.ts`
+**파일** — `toggle-task.ts`, `tasks-transform.ts`, `hotkeys.ts`, `note-embed.ts`, `settings.ts`, `main.ts`
 
-[Tasks 8.7.0의 명령 검사](https://github.com/obsidian-tasks-group/obsidian-tasks/blob/8.7.0/src/Commands/CreateEditorCallback.ts#L104-L139)는 `MarkdownView` 여부를 확인한다. 기존 시험에서 피드 임베드는 검사를 통과하지 못했다. [Tasks의 줄 변환 API](https://github.com/obsidian-tasks-group/obsidian-tasks/blob/8.7.0/src/Api/TasksApiV1.ts#L26-L34)를 호출하는 방식은 임시 시험으로 확인했다. 여기서는 **Toggle task done**만 구현한다.
+[Tasks의 원래 명령](https://github.com/obsidian-tasks-group/obsidian-tasks/blob/8.7.0/src/Commands/CreateEditorCallback.ts#L104-L139)은 `MarkdownView`가 아니면 아무것도 하지 않으므로 피드에서는 [Tasks API](https://github.com/obsidian-tasks-group/obsidian-tasks/blob/8.7.0/src/Api/TasksApiV1.ts#L26-L34)로 줄을 변환한다. 이번 단계의 핵심 코드는 [부록 A-1](#a-1-tasks-줄-편집-srcintegrationstasks-transformts), [A-2](#a-2-명령과-단축키-연결-srccommandstoggle-taskts-srcintegrationshotkeysts)에 있으며 격리 환경에서 동작을 확인했다.
 
-- [ ] **활성 편집기 안전 조회 (`EditorView.findFromDOM` + `WeakMap`)**:
-  - 전역 싱글턴 포커스 변수는 멀티 윈도우·분할 탭·중첩 임베드에서 누락/경합 위험이 있다. `src/note-embed.ts`에 `WeakMap<EditorView, FeedEditorBinding>`(`{ file, embedEl, markDirty, flush }`)을 두고 임베드 생성 시 등록, 언마운트 시 삭제한다.
-  - 명령 실행 시 입력이 발생한 창(`activeWindow` 또는 이벤트의 `view`)의 `document.activeElement`에서 `EditorView.findFromDOM()`으로 `cm`을 찾는다. `cm`이 `WeakMap`에 등록되어 있고 `cm.dom.closest(".bases-live-feed-embed") === binding.embedEl`일 때만 대상으로 인정한다(중첩 임베드 오탐 방지).
-- [ ] **명령 등록 (`addCommand` + `checkCallback`)**:
-  - 피드 전용 명령 `toggle-task-done`을 등록한다. `checkCallback(checking)`에서 `checking === true`일 때는 문서를 절대 수정하지 않고 (1) 유효한 `FeedEditorBinding` 존재, (2) Tasks `apiV1.executeToggleTaskDoneCommand` 사용 가능, (3) `cm.state.readOnly === false`, (4) 단일 커서·단일 줄 선택 가드만 확인한다.
-  - Tasks 플러그인 비활성화/재활성화에 대비해 API 객체는 캐시하지 않고 호출 시점에 조회한다.
-- [ ] **순수 줄 변환·트랜잭션 규격 (`src/integrations/tasks-transform.ts`)**:
-  - `executeToggleTaskDoneCommand(lineText, filePath)`의 반환값 `nextText`에 따라 아래와 같이 CodeMirror 트랜잭션 1회로 반영한다.
+- [ ] `note-embed.ts`에서 만든 임베드를 `WeakSet`에 등록하고 `isFeedEmbed(ctx)`를 제공한다. 노트 안의 다른 임베드는 등록되지 않으므로 대상에서 빠진다.
+- [ ] `editorCheckCallback`으로 `toggle-task-done`을 등록한다. `checking`일 때는 문서를 바꾸지 않는다. 명령 팔레트로 포커스가 옮겨가도 `activeEditor`가 유지되어 실행할 수 있다 **[실측]**.
+- [ ] 한 번의 `editor.transaction(…, "input.toggle-task")`로 반영한다. 출처를 비우면 0.5초 안에 입력한 글자와 실행 취소가 합쳐질 수 있다 **[코드]**. 저장은 임베드가 처리하므로 `dirty` 조작이나 별도 저장 호출을 추가하지 않는다 **[실측]**.
+- [ ] 줄 편집은 Tasks 규칙을 따른다.
 
-  | 경우 | 조건 | 문서 변경 범위 | 커서 위치 |
+  | 결과 | 변경 | 커서 |
+  |---|---|---|
+  | 같은 줄 | 없음(실행 취소 기록도 없음) | 유지 |
+  | 한 줄 | 줄 내용 교체 | 원래 열, 줄 길이를 넘으면 줄 끝 |
+  | 여러 줄(반복 작업) | 줄 내용 교체 | 마지막 줄의 원래 열 |
+  | 일반 줄이 체크박스로 바뀜 | 줄 내용 교체 | 줄 끝 |
+  | 빈 문자열, 뒤에 줄이 있음 | 줄과 뒤 줄바꿈 삭제 | 같은 줄 번호의 처음 |
+  | 빈 문자열, 마지막 줄 | 내용만 비움 | 줄 처음 |
+
+- [ ] 기존 Tasks 단축키 재사용은 `window` 캡처 리스너로 구현한다. 다음을 모두 만족할 때만 실행한다.
+  1. `event.defaultPrevented`가 `true`다(Obsidian이 이 키로 명령을 실행했다).
+  2. 한글 조합 중이나 키 반복이 아니다.
+  3. Obsidian의 단축키 목록에서 이 키에 처음 일치하는 명령이 Tasks의 `toggle-done`이다. 사용자 지정, 해제(`[]`), 다른 명령과의 충돌이 모두 이 규칙으로 판정된다.
+  4. Tasks 원래 명령의 `checkCallback(true)`가 거짓이다. 일반 탭에서, 그리고 Tasks가 나중에 임베드를 지원하게 됐을 때 이중 실행을 막는다.
+  5. 피드 편집기에 포커스가 있다.
+- [ ] 전역 설정 `reuseTasksHotkey`(기본 `true`)로 끌 수 있게 한다. 같은 키를 Tasks 명령과 전용 명령에 함께 지정하면 Obsidian이 먼저 찾은 하나만 실행한다는 점을 설정 설명에 적는다.
+
+`Scope`를 쌓는 방식은 채택하지 않는다. Tasks 자동완성 창이 열리면 그 창의 `Scope`가 위에 쌓여 피드 처리기가 호출되지 않았다 **[실측]**. 다른 플러그인의 명령이나 콜백도 교체하지 않는다.
+
+**이미 확인한 것** — `Ctrl+L`, 한글 자판의 `Ctrl+ㅣ`, 자동완성 창이 열린 상태, 키 반복 무시, 한 번에 실행 취소, Tasks 끄고 켜기, 일반 탭에서 한 번만 전환 **[실측]**.
+
+**완료 조건** — 위 항목을 새 저장소의 빌드에서 다시 확인한다. 추가로 분리된 창, 두 피드를 나란히 연 상태, 노트에 삽입한 Base, 사용자 지정 상태, Tasks 8.8.1, Outliner 들여쓰기, 실제 Windows 한글 입력기를 시험한다 **[미확인]**. 다른 노트는 바뀌지 않아야 한다.
+
+### 2단계 · 개별 노트 접기
+
+**파일** — `stable-file-id.ts`, `feed-rows.ts`, `feed-view.tsx`, `FeedReactView.tsx`, `NoteHeader.tsx`, `note-embed.ts`
+
+- [ ] 공통 불변식 2~7을 적용한다. 이후 단계가 모두 이 구조를 쓴다.
+- [ ] 제목 링크 옆에 접기 `<button>`을 둔다. `aria-expanded`와 `Collapse note: 제목` 형식의 `aria-label`을 제공한다. 제목의 클릭, Ctrl/Cmd 클릭, 우클릭 메뉴, 호버 미리보기는 그대로 유지한다.
+- [ ] 접힌 노트는 `FeedNote`를 렌더하지 않는다. 언마운트되면 대기 중인 생성 작업이 취소되고 임베드가 남은 입력을 저장한다.
+- [ ] 버튼을 누르면 포커스가 옮겨가면서 한글 조합이 확정된다. 조합 중인 글자가 문서에 남고 디스크에 저장되는 것을 입력기 모의 입력으로 확인했다 **[실측]**. 별도의 `compositionend` 대기는 넣지 않는다. 실제 입력기에서 글자가 빠지면 다시 검토한다.
+- [ ] **저장 경합 수정** — 임베드를 언로드할 때 진행 중인 저장을 `WeakMap<TFile, Promise>`에 남기고, 같은 파일을 다시 열 때 그 저장을 기다린다([부록 A-4](#a-4-임베드의-모드-전환과-저장-경합-수정)). 수정 후 5회 반복에서 옛 내용이 나타나지 않았다 **[실측]**.
+- [ ] 결과에서 사라진 파일의 ID는 `onDataUpdated()`에서 정리한다. 전체 접기는 이번 범위에 넣지 않는다.
+
+**완료 조건** — 입력 직후 접고 즉시 펼쳐도 마지막 글자가 보인다. 접힌 카드에는 편집기와 대기 작업이 없다. 스크롤 왕복과 이름 변경 후에도 접힘이 유지된다. 두 탭과 같은 Base의 두 뷰에서 접힘이 섞이지 않는다. 수정일 정렬에서 입력 직후 버튼, 제목, 다른 카드를 눌러도 클릭이 사라지지 않는다.
+
+### 3단계 · Bases 그룹화
+
+**파일** — `feed-view.tsx`, `feed-rows.ts`, `GroupHeader.tsx`, `FeedReactView.tsx`
+
+- [ ] `data.data` 대신 `data.groupedData`를 읽고 Markdown 파일만 남긴다. 남은 노트가 없는 그룹은 제외한다.
+- [ ] 그룹을 다음과 같이 변환한다.
+
+  | `group.key` | 의미 | 그룹 ID | 제목 |
   |---|---|---|---|
-  | 변경 없음 | `nextText === lineText` | 트랜잭션 디스패치 생략 (undo 스택 오염 방지) | 유지 |
-  | 한 줄 교체 | `!nextText.includes("\n") && nextText !== ""` | `from = line.from`, `to = line.to`, `insert = nextText` | 기존 줄 내 오프셋을 `[from, from + nextText.length]`로 클램프 |
-  | 여러 줄(반복 작업) | `nextText.includes("\n")` | `from = line.from`, `to = line.to`, `insert = nextText` | 완료 처리된 줄/원래 오프셋 기준 안전 클램프(Tasks 원래 명령 기준과 대조 확정) |
-  | 줄 삭제 | `nextText === ""` | ① 단일 줄 문서: `from = line.from, to = line.to` ② 중간 줄(`line.to < doc.length`): `from = line.from, to = line.to + 1` ③ 마지막 줄(`line.number > 1 && line.to === doc.length`): `from = line.from - 1, to = line.to` | 삭제 후 인접 줄 시작(단일 줄은 0)으로 클램프 |
+  | `undefined` | 그룹 미설정 | 빈 문자열 | 그룹 행을 만들지 않음(`label: null`) |
+  | `NullValue` | 값이 없는 노트 | `none` | `No value` |
+  | 그 밖 | 값이 있는 그룹 | `` `${Value.type}:${key.toString()}` `` | `key.toString()` |
 
-  - 일반 텍스트·목록을 체크박스로 바꾸는 동작도 [Tasks 원래 명령](https://github.com/obsidian-tasks-group/obsidian-tasks/blob/8.7.0/src/Commands/ToggleDone.ts)을 따른다. 파일 전체 덮어쓰기와 별도 저장 경로는 만들지 않는다.
-  - `cm.dispatch(...)` 후 임베드의 `dirty` 플래그 및 Obsidian 자동 저장이 정상적으로 트리거되는지 확인하고, 필요 시 기존 `requestSave.run()` 경로를 호출한다.
-- [ ] **단축키 자동 재사용 어댑터 (`src/integrations/hotkeys.ts`)**:
-  - 전역 설정 `reuseTasksHotkey`(기본값 `true`, 설정 탭에서 해제 가능)를 둔다.
-  - `hotkeyManager.getHotkeys("obsidian-tasks-plugin:toggle-done")` 반환값이 `[]`이면 사용자가 **명시적으로 해제**한 것이므로 재사용하지 않는다. `undefined`일 때만 `getDefaultHotkeys(...)`로 폴백한다.
-  - `Mod`는 macOS에서 `Meta`, 그 외에서 `Ctrl`로 매핑하고 `event.key` 대소문자·공백(`" "`/`"Space"`)을 정규화해 비교한다.
-  - **단일 실행 경로·이중 실행 방지**: 피드 전용 명령 `bases-live-feed:toggle-task-done`에 이미 사용자 지정 단축키가 배정되어 있거나, 같은 키가 다른 명령과 충돌하면 자동 가로채기를 **생략**하고 설정 탭/문서에서 **설정 → 단축키** 수동 지정을 안내한다. 자동 가로채기 시에는 `.bases-live-feed-container`의 **캡처 단계** `keydown`에서 1회 처리하고 `event.preventDefault()` + `event.stopPropagation()`을 호출해 중복 실행을 차단한다.
-  - 시험에 쓴 `Ctrl+Space`를 강제 지정하지 않는다.
-- [ ] **실행 제외 가드**: `event.isComposing`(한글 조합 중), `event.repeat`(키 자동 반복), 다중 커서·여러 줄 선택, 읽기 모드, `input`/`textarea`/`select` 입력 폼, 중첩 임베드에서는 자동 연동을 건너뛴다. 전역 명령·`workspace.activeEditor`·다른 플러그인의 콜백은 교체하지 않는다.
+  같은 ID가 다시 나오면 `#2`부터 붙인다. 생성자 이름은 압축되어 있으므로(`ne` 등) ID에 쓰지 않는다 **[실측]**.
+- [ ] 정렬은 Bases를 따른다. 그룹과 정렬이 모두 없을 때만 지금의 제목 자연 정렬을 적용한다. 사용자가 정한 그룹 순서와 결과 개수 제한은 `groupedData`에 이미 반영되어 있다 **[코드]**.
+- [ ] 그룹 행에 이름, 노트 수, `aria-expanded` 버튼을 표시한다. 접힌 그룹의 노트 행은 목록에서 빼되 개별 접힘 상태는 유지한다.
+- [ ] 편집 중 그룹 값이 바뀌면 포커스가 떠날 때까지 원래 그룹에 둔다. 원래 그룹이 없어졌으면 `applyPin`이 임시로 되살린다.
+- [ ] 상단 표시줄은 화면 맨 위의 첫 노트 제목을 보여 준다. `PageUp`과 `PageDown`은 그룹 행을 건너뛰고 처음과 끝에서 멈춘다.
+- [ ] 링크나 날짜 그룹 제목이 텍스트로 부족하면 `Value.renderTo(el, app.renderContext)`를 별도 DOM 요소에 적용한다. 첫 구현에는 넣지 않는다.
 
-**완료 조건** — 일반 탭과 피드에서 동일한 테스트 줄을 처리하여 완료일, 반복 순서, 사용자 상태, 삭제(단일/중간/마지막 줄), 첫 줄·마지막 줄, 변경 없음(undo 미추가), 실행 취소와 다시 실행 결과를 대조한다. 한 번 누르면 한 번만 처리하고 다른 노트에는 변경이 없어야 한다. Tasks를 껐다 켜거나 단축키를 해제·변경해도 오래된 연결이 남지 않아야 한다. Outliner 들여쓰기, 한글 입력, 일반 탭 명령을 별도 확인한다. 기존 단축키 자동 재사용과 별도 명령의 검증 결과를 구분해 기록한다.
+**완료 조건** — 문자열, 숫자, 날짜, 링크, 목록, 수식, 일부 빈 값, 모두 빈 값에서 그룹 순서와 노트 수가 Bases 표 보기와 같다(Markdown이 아닌 파일 제외). 그룹 전환과 편집 중 이동에서 노트가 중복되거나 빠지지 않는다. 편집기 수가 그룹 수에 비례해 늘지 않는다.
 
-### 2단계 · 개별 노트 접기와 펼치기
+### 4단계 · 읽기 모드와 Live Preview 전환
 
-**작업 파일** — `src/model/stable-file-id.ts`, `src/FeedReactView.tsx`, `src/ui/NoteHeader.tsx`, `src/FeedNote.tsx`, `styles.css`
+**파일** — `note-embed.ts`, `FeedNote.tsx`, `FeedReactView.tsx`, `view-options.ts`
 
-- [ ] `FeedReactView.tsx`의 `getItemKey`를 `file.path`에서 `getStableFileId(file)`(`WeakMap<TFile, string>`)로 전환한다.
-- [ ] 제목 링크 옆에 독립된 접기 `<button>`을 추가한다. 제목 클릭·Ctrl/Cmd 클릭·우클릭 컨텍스트 메뉴·호버 링크 동작을 보존한다. 버튼에 접근 가능한 `aria-label`(예: `"Collapse note: <title>"` / `"Expand note: <title>"`)과 `aria-expanded`를 제공하고 `Enter`·`Space`로 동작시킨다.
-- [ ] 접힘 상태 `collapsedFileIds: Set<string>`를 가상 행 밖의 뷰 인스턴스 메모리에 둔다. 스크롤로 카드가 제거·복원되거나 제목(파일명)이 변경되어도 상태를 유지한다. 목록에서 삭제된 파일의 ID는 `onDataUpdated` 시 정리하고, 닫은 뷰의 상태는 버린다.
-- [ ] **편집 중 접기 시퀀스**:
-  1. 현재 입력 중인 카드를 접을 때 한글 조합 중(`cm.composing`)이면 `compositionend` 이후까지 저장·언마운트를 지연한다.
-  2. `flush()`(`requestSave.run()`)로 대기 중인 저장을 즉시 반영한다.
-  3. 포커스를 접기 버튼으로 이동한다(공통 클릭 유실 방지 규칙 적용).
-  4. `createEditorQueue`의 대기 작업을 취소하고 `NoteEmbed`를 언로드한다.
-  5. 접힌 행은 제목(및 5단계 메타데이터 선택 정책에 따른 헤더)만 렌더링한다.
-- [ ] `estimateSize`를 접힘(`~48px`)·펼침(`~280px`)으로 분기하고, 높이 변화 후 행을 재측정한다. 뷰포트 상단에 걸친 행을 접을 때는 기준 노트와 화면 내 위치가 튀지 않도록 스크롤을 보정한다. 키보드 탐색(`PageUp`/`PageDown`) 대상으로 접힌 노트의 제목은 유지한다.
-- [ ] **범위 명시**: 전체 접기/펼치기 버튼은 2단계 필수 범위에 포함하지 않으며(개별 접기 검증 후 추가 여부 결정), 넣을 경우 현재 필터에 보이는 노트만 대상으로 한다.
+노트마다 만든 임베드를 유지하고 `showPreview(true)`와 `showEditor()`로 모드를 바꾼다. 구현은 [부록 A-4](#a-4-임베드의-모드-전환과-저장-경합-수정)에 있다.
 
-**완료 조건** — 긴 노트에서 입력 직후(한글 조합 포함) 접고 다시 펼쳐도 마지막 글자가 보존된다. 접은 본문에 활성 편집기·대기열 작업이 없고, 스크롤 왕복과 파일명 변경 후에도 상태가 유지된다. 같은 Base를 두 탭에 열어 한쪽에서만 접을 수 있다.
+- [ ] `NoteEmbed.setMode()`를 추가한다. 읽기 전환은 바로 실행하고, 편집기 생성은 기존 대기열로 나눈다. 로딩 중에 모드가 바뀌면 로딩이 끝날 때 최신 모드를 적용한다.
+- [ ] `setMode()`에서 편집기 생성이 실패하면 그 카드만 읽기로 되돌리고 로그를 남긴다. 부록 코드에는 이 처리가 아직 없다.
+- [ ] 읽기 모드에서 카드를 새로 만들 때는 편집기를 만들지 않는다.
+- [ ] 본문 클릭으로 편집기를 여는 기존 처리는 `live`일 때만 동작하게 한다.
+- [ ] 읽기 모드의 체크박스는 막지 않는다. Obsidian 읽기 보기와 같이 저장되며 Tasks가 켜져 있으면 완료일도 기록된다 **[실측]**. 내부 링크, 호버, 속성 표시, 재귀 방지도 기존 임베드 처리를 그대로 쓴다.
+- [ ] 임베드 API를 쓸 수 없으면 기존 `showFallback()`을 쓴다. 읽기 모드에서는 "Inline editing unavailable" 안내를 표시하지 않는다.
+- [ ] 상단 표시줄 오른쪽에 `aria-pressed`를 갖춘 전환 버튼을 둔다. 버튼과 Bases 설정 메뉴가 `displayMode`를 함께 쓴다. 제목은 남은 너비에서 말줄임하고 표시줄 높이는 바꾸지 않는다.
 
-### 3단계 · Bases 기본 그룹화
+**이미 확인한 것** — 20회 연속 전환에서 입력이 중복되거나 사라지지 않았고 읽기 모드의 편집기는 0개였다. 읽기 모드로 빠르게 스크롤해도 편집기가 생기지 않았다. 500문단 노트의 전체 높이가 약 0.4초 안에 확정됐다. 노트에 삽입한 Base와 코드 블록 Base에서 설정을 저장해도 뷰가 다시 만들어지지 않았다 **[실측]**.
 
-**작업 파일** — `src/feed-view.tsx`, `src/model/feed-rows.ts`, `src/ui/GroupHeader.tsx`, `src/FeedReactView.tsx`
+**주의할 점** — 입력 직후 읽기로 바꾼 20회 중 19회는 새 글자가 화면에 보였다. 시간을 잰 14회에서는 전환 후 30ms 안에 나타났다. 첫 시험 1회는 350ms 시점에 화면에서 찾지 못했다. 디스크에는 저장되어 있었고 같은 조건으로 재현하지 못했다. 아래 조건에서 다시 확인한다.
 
-- [ ] 현재의 평면 파일 변환을 [BasesQueryResult.groupedData](https://github.com/obsidianmd/obsidian-api/blob/3dd534d82a0bba0cc383657c95d83fa351646d72/obsidian.d.ts#L1891-L1914) 기반으로 확장한다.
-- [ ] **"그룹 미설정" vs "모두 빈 값" 구분**: `groupedData.length === 1 && !groupedData[0].hasKey()`일 때는 `config.get("groupBy")` 존재 여부로 그룹 미설정과 "모든 노트가 빈 값인 단일 그룹"을 구분한다. 1.16.2에서 `hasKey()`와 `config.get("groupBy")`의 실제 반환값을 실측해 기록한다.
-- [ ] **그룹 키 정규화 (`src/model/feed-rows.ts`)**:
-  - `group.hasKey()`가 `false`이면 고정 키 `"__empty__"`, 표시 라벨 `"No value"`(또는 현지화 문구)를 사용한다.
-  - `hasKey()`가 `true`이면 `(key.constructor as typeof Value).type ?? key.constructor.name`과 `key.toString()`을 결합해 후보 키를 만들고, 같은 후보 키에 대해 `Value.equals()`로 충돌을 검사한다(충돌 시 접미사 `#2` 등 부여).
-  - 그룹 헤더 표시에는 텍스트(`toString()`)를 우선 사용하고 링크·날짜 서식 품질이 부족하면 `Value.renderTo()` 적용 범위를 별도 검증한다(리액트 외부 DOM 컨테이너로 격리).
-- [ ] **정렬 정책 일치**:
-  - 그룹 없음 + 정렬 없음: 기존 제목 자연 정렬(`Intl.Collator`, `numeric: true`, `sensitivity: "base"`).
-  - 그룹 있음 + 정렬 없음: Bases `groupedData`의 그룹 순서와 각 그룹의 `entries` 순서를 그대로 따른다.
-  - 정렬 있음: Bases 결과를 그대로 따른다.
-  - Markdown(`.md`) 파일만 세고 필터 후 빈 그룹은 제외한다(단, `PinnedFocusAnchor`가 가리키는 임시 빈 그룹은 포커스 이탈 전까지 유지).
-- [ ] **행 모델과 접기 분리**: `FeedRow`(`group-header` | `note`)로 렌더링하고 그룹 헤더에 그룹명·건수(Markdown 노트 수)·접기 `<button>`(`aria-expanded`)을 표시한다. 접힌 그룹(`collapsedGroupKeys: Set<string>`)은 하위 `note` 행을 가상 목록에서 제외하되 개별 노트 접힘 상태(`collapsedFileIds`)는 보존한다.
-- [ ] **편집 중 그룹 이동·접기**: 현재 편집 중인 노트의 그룹 값이 바뀌면 `PinnedFocusAnchor`로 포커스를 잃을 때까지 원래 그룹(필요 시 `ephemeral: true` 헤더)과 상대 위치에 1회만 유지한다. 편집 중인 노트가 속한 그룹 헤더를 접으면 2단계와 동일하게 조합 종료 → 저장 → 그룹 헤더 버튼 포커스 이동 후 하위 행을 숨긴다.
-- [ ] **Sticky Header 및 키보드 탐색**: 맨 위 가상 행이 `group-header`이면 Sticky Header는 현재 보이는 **첫 번째 `note` 행**의 제목을 표시한다. `PageUp`/`PageDown`은 `group-header`를 건너뛰고 보이는 `note` 행 사이에서만 이동한다(목록 시작/끝 경계에서 클램프).
+**완료 조건** — 저장 대기 중에 모드를 바꾸는 시험을 50회 반복해 화면과 디스크가 모두 일치한다. 이미지, 수식, 표, 중첩 Base, 외부 수정, 화면 위치, 접힘, 그룹 상태를 확인한다.
 
-**완료 조건** — 프로젝트명·날짜·수식·빈 속성·모두 빈 값 그룹의 건수와 순서가 동일 조건의 기본 Bases 결과와 맞는다. 그룹 전체 접기, 일부 펼치기, 그룹 해제와 재정렬, 편집 중 그룹 이동에서 중복·누락·포커스 이동이 없다. 그룹 수에 비례해 편집기 수가 증가하지 않는다.
+### 5단계 · 생성일·수정일·태그
 
-### 4단계 · 전체 읽기 모드와 Live Preview 전환
+**파일** — `NoteMeta.tsx`, `tags.ts`, `view-options.ts`, `styles.css`
 
-**작업 파일** — `src/view-options.ts`, `src/render/recursion-guard.ts`, `src/render/reading-note.ts`, `src/FeedNote.tsx`, `src/note-embed.ts`, `src/FeedReactView.tsx`
+- [ ] 켜진 항목만 제목 아래 한 줄로 표시하고 모두 꺼지면 요소를 만들지 않는다. 접힌 노트에도 표시한다.
+- [ ] 렌더할 때 `file.stat`과 `metadataCache.getFileCache(file)`을 읽는다. 저장, 속성 변경, 이름 변경 때 `onDataUpdated()`가 화면의 행을 다시 렌더하므로 별도 구독을 만들지 않는다. 편집기는 파일과 대기열이 같으면 다시 만들어지지 않는다.
+- [ ] 날짜는 `Intl.DateTimeFormat`으로 표시하고 전체 일시를 `title`로 제공한다. 생성일은 파일 시스템 값이므로 복사나 동기화 후 실제 작성일과 다를 수 있음을 README에 적는다.
+- [ ] 태그는 `getAllTags(cache)`를 대소문자 구분 없이 중복 제거하고 첫 표기를 유지한다. 줄바꿈되는 읽기 전용 칩으로 표시한다. 캐시가 없으면 비워 둔다.
 
-- [ ] 뷰별 `displayMode` 옵션(`"live"` | `"reading"`, 기본 `"live"`)을 `src/view-options.ts`에 선언하고 Sticky Header 우측 토글 버튼과 Bases 설정 메뉴가 같은 값을 읽고 쓰게 한다.
-- [ ] **공유 재귀 방지 (`src/render/recursion-guard.ts`)**: 기존 `note-embed.ts` 내부의 `renderedFiles = new WeakMap<Element, TFile>()`를 공용 모듈로 분리해 `NoteEmbed`와 `ReadingNoteRenderer`가 모두 사용한다. 중첩 Base가 같은 노트를 포함할 때 모드와 무관하게 무한 렌더링을 차단한다.
-- [ ] **`live → reading` 전환 시 저장 레이스 방지**:
-  - 활성 에디터가 `dirty` 상태이면 `cm.state.doc.toString()` 스냅샷을 읽기 렌더러의 **초기 콘텐츠**로 우선 전달해 방금 입력한 글이 깜빡이거나 사라지지 않게 한다. 동시에 `flush()`(`requestSave.run()`)를 호출하고 저장 완료 후 이후 외부 수정부터 `vault.cachedRead()`를 사용한다.
-  - 조합 중인(`cm.composing`) 입력은 보호하고, `reading` 전환 시 대기 중인 편집기 생성 작업을 취소한다.
-- [ ] **읽기 렌더러 상호작용 (`src/render/reading-note.ts`)**:
-  - 화면 주변 카드에만 `vault.cachedRead()`와 `MarkdownRenderer.render(app, content, el, file.path, component)`를 사용한다. 일반 읽기 화면에는 임베드 오류 안내를 표시하지 않는다.
-  - `a.internal-link` 클릭을 위임해 `Keymap.isModEvent(event)`와 함께 `app.workspace.openLinkText()`로 열고, `hover-link` 트리거를 연결한다.
-  - 기본 Markdown 체크박스는 읽기 모드에서 **읽기 전용**(`disabled` 또는 변경 무시)으로 처리해 미저장 토글 혼란을 막는다. 타사 post-processor가 제공하는 쓰기 동작은 시험 후 지원 범위를 문서에 명시한다.
-  - 읽기 모드에서 `showProperties` 옵션이 켜져 있을 때 프론트매터 표시 여부(1차는 본문만 렌더링하고 옵션 미적용을 UI/문서에 명시할지 여부)를 명확히 구분해 일관되게 처리한다.
-- [ ] **외부 수정 갱신 및 세대 번호**: 뷰 단위 단일 `vault.on("modify")` 리스너를 등록해 **현재 마운트된 읽기 카드 맵**에 해당 파일이 있을 때만 `150ms` 디바운스로 재렌더한다. 비동기 읽기/렌더 작업마다 세대 번호(generation)를 증가시켜 이전 결과를 폐기한다.
-- [ ] **모드 전환 상태 보존**: 기준 노트, 화면 내 위치, 접힘 상태, 그룹 상태를 유지한다. `live`로 돌아올 때는 필요한 편집기만 `createEditorQueue`로 순차 생성한다.
+**완료 조건** — YAML과 본문의 중복 태그, 중첩·한글 태그, 태그 없음, 외부 수정, 이름 변경, 좁은 화면을 확인한다. 수정일 정렬에서 입력하는 동안 편집기가 교체되지 않는다. 메타데이터 때문에 파일을 추가로 읽지 않는다.
 
-**완료 조건** — 모드를 연속 20회 바꾸고 마지막 입력(특히 저장 지연 중 전환), 내부 링크·이미지, 화면 위치와 접힘 상태를 확인한다. 읽기 모드에서 피드가 직접 만든 편집기는 0개다. 중첩 Base가 읽기/편집 모드 모두에서 재귀하지 않는다. 외부 수정이 화면 밖 카드의 파일 읽기를 유발하지 않는다.
+### 6단계 · 긴 노트 높이 제한
 
-### 5단계 · 생성일·수정일·태그 표시
+**파일** — `ExpandableBody.tsx`, `overflow.ts`, `view-options.ts`, `styles.css`
 
-**작업 파일** — `src/ui/NoteMeta.tsx`, `src/view-options.ts`, `src/feed-view.tsx`, `src/FeedReactView.tsx`, `styles.css`
+- [ ] 읽기 모드에만 적용한다. Live Preview에서는 커서와 조합 중인 글자가 가려지지 않도록 전체를 보여 준다.
+- [ ] 바깥 요소에 `max-height`와 `overflow: clip`을, 안쪽 요소에 `ResizeObserver`를 둔다. 버튼은 바깥 요소 밖에 둔다. `clip`은 숨은 링크에 포커스가 가도 안쪽이 스크롤되지 않는다 **[실측]**.
+- [ ] 판정에 두 기준을 쓴다. 높이가 `max + 24`를 넘으면 제한을 켜고 `max` 이하로 내려가면 끈다. 그 사이에서는 이전 상태를 유지한다. 이전 계획의 기준 하나로는 경계에서 깜빡임을 막을 수 없다.
+- [ ] 잘린 영역에 포커스가 들어오면 펼친다. **Show less**로 접을 때는 공통 불변식 7을 적용한다.
+- [ ] 펼친 본문 상태를 노트 접기와 따로 저장한다. 언마운트할 때 관찰을 끊는다.
 
-- [ ] 뷰별로 `showCreated`, `showModified`, `showTags`를 독립적으로 켜도록 한다. 제목 아래 한 줄을 사용하며 모두 꺼져 있으면 DOM 공간을 차지하지 않는다. 기존 `showProperties`와 완전히 분리한다.
-- [ ] **뷰 단위 단일 구독 + 파일별 경량 갱신**: `feed-view.tsx`가 `metadataCache.on("changed")`와 `vault.on("modify" | "rename")`을 **뷰당 1회** 구독하고, `Map<string, Set<() => void>>`(fileId 키) 기반 스토어로 **해당 카드의 `NoteMeta`만** `useSyncExternalStore`로 리렌더한다. `FeedNote` 및 가상 목록 전체 리렌더와 분리해, 수정일로 정렬한 뷰에서도 입력 도중 편집기를 교체하지 않는다.
-- [ ] **날짜·태그 규격**:
-  - 날짜는 `TFile.stat.ctime`·`mtime`을 `Intl.DateTimeFormat(undefined, ...)`(시스템 언어·시간대)로 표시하고, 전체 일시 문자열을 `title` 툴팁으로 제공한다. `ctime`이 파일 이동/복사/동기화 환경에서 실제 작성일과 다를 수 있다는 한계를 문서에 명시한다.
-  - 태그는 `metadataCache.getFileCache(file)`와 `getAllTags(cache)`에서 얻고 **대소문자 비구분 중복 제거(첫 표기 유지)** 한다. 캐시가 준비되지 않으면 해당 항목만 비워 둔다.
-  - 태그가 많을 때 `flex-wrap: wrap`으로 자연 줄바꿈하고, 1차 구현에서는 읽기 전용 표시 칩으로 두어 클릭 동작 충돌을 피한다(검색 연동은 후속 검토).
-- [ ] 접힌 노트에도 메타데이터 줄을 표시할지(헤더 포함) 아니면 숨길지 일관되게 적용한다(기본 권장: 세 항목 중 하나 이상 켜져 있을 때만 표시, 접힌 행 `estimateSize`에 반영).
+높이를 제한해도 본문 전체를 렌더한다. 이 기능은 화면 정리용이며 성능 개선용이 아니다.
 
-**완료 조건** — 태그 중복(대소문자·YAML+본문), 태그 없는 파일, 한글·중첩 태그, 외부 수정, 이름 변경, 좁은 화면, 다수 태그 줄바꿈을 확인한다. 메타데이터 표시 때문에 본문 파일 추가 읽기나 전체 보관함 검색이 발생하지 않는다.
-
-### 6단계 · 긴 노트의 표시 높이 제한
-
-**작업 파일** — `src/view-options.ts`, `src/render/reading-note.ts`, `src/ui/ExpandableBody.tsx`, `styles.css`
-
-- [ ] 첫 구현은 읽기 모드에만 적용한다. Live Preview에서는 커서·선택·한글 조합 영역이 가려지지 않도록 전체 높이를 유지한다.
-- [ ] `readingMaxHeight`는 `DropdownOption`(`"0": "No limit"`, `"320": "320 px"`, `"480": "480 px"`, `"720": "720 px"`)으로 제공하고 기본값은 `"0"`이다. `view-options.ts`에서 숫자(`0 | 320 | 480 | 720`)로 파싱한다. (`displayMode === "live"`일 때 숨기기 위해 `shouldHide`를 쓰면 `minAppVersion >= 1.10.2`가 필요함을 확인한다.)
-- [ ] **측정 진동 방지 DOM 분리**:
-  ```
-  <div class="bases-live-feed-body-clip" style={{ maxHeight: isClamped ? maxHeight : undefined }}>
-    <div ref={bodyInnerRef}>  {/* ResizeObserver 관찰 대상: 순수 본문 높이만 측정 */}
-      ...rendered markdown...
-    </div>
-  </div>
-  {isOverflowing && <button class="bases-live-feed-expand-toggle">더 보기 / 접기</button>}
-  ```
-  - 토글 버튼을 클리핑 영역 **바깥**에 두어 버튼 유무가 본문 높이를 바꾸지 않게 한다.
-  - **히스테리시스**: `scrollHeight > maxHeight + 24`일 때만 `isOverflowing = true`로 전환해 경계 높이에서 버튼이 깜빡이지 않게 한다.
-- [ ] **포커스 자동 확장 및 스크롤 보정**:
-  - 잘린 영역의 링크 등으로 키보드 포커스가 이동하면 `onFocusCapture`에서 자동으로 확장하고 `clipContainer.scrollTop = 0`으로 초기화한다.
-  - **접기** 버튼을 눌러 긴 본문이 축소될 때 카드 상단이 뷰포트 위로 벗어난 상태면 카드 상단이 화면에 남도록 스크롤을 보정한다.
-- [ ] 가상화 범위 안에서만 `ResizeObserver`를 연결한다. 이미지·수식 로딩과 창 크기 변화 후 필요한 행만 재측정하고 언마운트 시 `disconnect()`한다. 노트 전체 접힘(`collapsedFileIds`)과 본문 높이 확장(`expandedBodyIds`)을 별도 `Set<string>` 상태로 둔다.
-
-**완료 조건** — 짧은 본문, 경계 높이(`maxHeight` ±24px), 큰 이미지, 표와 코드 블록이 포함된 노트를 시험한다. 스크롤 왕복 후 확장 상태가 유지되고 키보드 탭 이동 시 잘린 링크가 자동으로 열린다. Live Preview로 전환하면 전체가 편집 가능하며 원문은 변하지 않는다.
+**완료 조건** — 짧은 글, 경계 ±24px, 늦게 로드되는 이미지, 표, 코드 블록을 시험한다. 스크롤 왕복 후 상태가 유지되고, Tab으로 숨은 링크에 가면 펼쳐진다.
 
 ### 7단계 · 답글과 스레드
 
-**작업 파일** — `src/model/threads.ts`, `src/commands/create-reply.ts`, `src/ui/ReplyDialog.tsx`, `src/model/feed-rows.ts`, `src/view-options.ts`
+**파일** — `threads.ts`, `reply.ts`, `reply-modal.ts`, `feed-rows.ts`, `NoteHeader.tsx`
 
-- [ ] 뷰별 `enableThreads`를 기본 해제(`false`)로 둔다. 첫 버전은 원문 아래 답글 **한 단계**(`depth: 0 | 1`)만 지원한다. 답글에서 다시 답할 때도 최상위 원문에 연결될 것을 작성 화면에서 알린다.
-- [ ] **답글 작성 모달 (`src/ui/ReplyDialog.tsx`)**: 연결할 원문, 저장 폴더(기본 원문 폴더), 파일명, 본문을 표시한다. 사용자가 **생성**을 선택한 뒤에만 보관함 안에 새 Markdown 파일을 만든다. 취소 시 파일을 만들지 않는다.
-- [ ] **원자적 파일 생성 (`src/commands/create-reply.ts`)**:
-  - 기본 파일명 규칙: `{원문 basename} - Reply YYYYMMDD-HHmmss.md` (`/` `\` `:` `*` `?` `"` `<` `>` `|` 등 파일시스템 불가 문자 치환, 길이 상한 적용). 동명 파일이 이미 있으면 ` 2`, ` 3` 접미사를 붙여 충돌을 회피한다.
-  - 부모 링크 직렬화: `app.metadataCache.fileToLinktext(parentFile, replyPath, true)`로 링크텍스트를 만들고, `stringifyYaml({ live_feed_parent: \`[[${linktext}]]\` })`로 YAML 프론트매터를 직렬화한다. 경로의 특수 문자(`#`, `^`, 따옴표, 한글, 공백)가 YAML/위키링크를 깨지 않는지 단위 테스트한다.
-  - `app.vault.create(normalizePath(replyPath), content)`로 **1회 원자 생성**한다. 기존 파일과 부모 본문은 절대 덮어쓰지 않는다.
-- [ ] **부모 링크 해석 및 순수 스레드 알고리즘 (`src/model/threads.ts`)**:
-  - `frontmatter.live_feed_parent`에서 문자열(배열이면 첫 문자열)을 읽고 `[[...]]` 래퍼·별칭(`|...`)을 벗긴 뒤 `parseLinktext()` → `app.metadataCache.getFirstLinkpathDest(path, file.path)`로 부모 `TFile`을 해석한다.
-  - **불변식 보장 알고리즘 (그룹 내 파일 집합 `G` 한정)**:
-    1. 각 파일 `f ∈ G`의 직접 부모 `parent(f)`가 `G`에 존재하고 `parent(f) !== f`일 때만 간선을 인정한다(다른 그룹·필터 제외·끊어진 링크·자기 참조는 `parent = null`).
-    2. 각 파일 `f`에서 `visited` 세트로 부모 사슬을 따라가 최상위 조상을 찾는다.
-       - **순환 검출**(자기 참조, 2노드 순환 `A↔B`, 꼬리 달린 순환 `A↔B←C`): 순환에 포함된 노드와 그 자손 중 비순환 최상위 루트에 닿지 못하는 노드는 모두 **독립 루트(`depth: 0`)** 로 취급한다.
-       - **다단계 체인 평탄화**(`A ← B ← C`, `A`가 비순환 루트): `B`와 `C`를 모두 최상위 루트 `A` 아래 `depth: 1` 답글로 평탄화한다.
-    3. 루트 순서는 기존 그룹 내 정렬 순서를 따르고, 각 루트 아래 답글 순서도 동일하게 Bases 정렬 순서를 따른다.
-    - 결과적으로 모든 파일 `f ∈ G`는 의도한 접힘을 제외하고 **정확히 1회** 출력된다.
-- [ ] **UX 및 갱신**:
-  - 원문을 접을 때 하위 답글 중 편집 중인 항목이 있으면 2단계와 동일하게 조합 종료 → 저장 → 원문 접기 버튼 포커스 이동 후 하위 답글도 함께 숨긴다.
-  - 그룹 헤더 건수는 원문+답글 전체 수를 센다.
-  - 새 답글이 현재 필터에 맞지 않으면 목록에 강제로 끼워 넣지 않고, 생성된 노트를 열 수 있는 액션이 포함된 `Notice`를 표시한다.
-  - `metadataCache` 변경으로 `live_feed_parent`가 수정되면 스레드 구조를 재계산한다. `enableThreads`를 끄면 모든 파일을 원래 Bases 순서로 표시한다.
+- [ ] 답글은 `live_feed_parent: "[[부모]]"` 속성을 가진 일반 노트다. 원문 아래 한 단계만 표시한다. 답글에 답하면 최상위 원문에 연결되며 작성창에서 이를 알린다.
+- [ ] 부모는 `getFileCache(file)?.frontmatterLinks`에서 `key`가 `live_feed_parent`이거나 `live_feed_parent.0`인 항목으로 찾고, `parseLinktext()`와 `getFirstLinkpathDest()`로 해석한다. 목록이면 첫 항목만 쓴다. 링크가 아닌 일반 문자열은 부모로 보지 않는다.
+- [ ] 같은 그룹 안의 노트만 대상으로 [부록 A-6](#a-6-스레드-평탄화-srcmodelthreadsts)의 `flattenThreads`를 적용한다.
 
-**완료 조건** — 생성 취소, 동명 파일, 한글·특수문자 경로, 부모 이동·삭제, 끊어진 링크, 자기 참조, 2노드 순환, 꼬리 달린 순환, 다단계 체인(`A ← B ← C`), 다른 그룹, 필터 제외, 재시작을 시험한다. 생성 한 번에 파일 하나만 생긴다. 필터 결과의 각 파일이 의도한 접힘을 제외하고 정확히 한 번 표시된다. 원문과 기존 답글은 그대로 남는다.
+  | 경우 | 결과 |
+  |---|---|
+  | 다단계 연결 `A ← B ← C` | B와 C를 모두 A의 답글로 표시 |
+  | 부모가 다른 그룹에 있음, 필터에서 제외됨, 삭제됨 | 독립 노트 |
+  | 자기 참조 | 독립 노트. 이 노트에 달린 답글은 정상 표시 |
+  | 순환과 순환에 이어진 노트 | 모두 독립 노트 |
+
+- [ ] 원문을 접으면 답글도 숨긴다. 그룹의 노트 수는 원문과 답글을 합친다.
+- [ ] 작성창에 원문, 저장 폴더(기본값은 원문 폴더), 파일명, 본문을 표시한다. **Create**를 눌러야 파일을 만든다.
+- [ ] 기본 파일명은 `원문 - Reply YYYYMMDD-HHmmss.md`다. 파일명에 쓸 수 없는 문자를 바꾸고 길이를 제한한다. 이미 있으면 ` 2`, ` 3`을 붙인다. 대소문자만 다른 파일이 있으면 `vault.create()`가 실패할 수 있으므로 오류를 받아 다음 번호로 다시 시도하고, 횟수를 제한한다.
+- [ ] `fileToLinktext(parent, replyPath, true)`와 `stringifyYaml()`로 속성을 만들고 `vault.create()`를 한 번 호출한다. 원문은 수정하지 않는다. 원문 경로에 `#`, `^`, `|`, `[`, `]`가 있으면 위키링크가 깨지므로 만들지 않고 이유를 알린다.
+- [ ] 새 답글이 현재 필터에 맞지 않으면 목록에 끼워 넣지 않고, 노트를 여는 링크가 있는 `Notice`를 표시한다.
+- [ ] 속성이나 파일명 변경은 `onDataUpdated()`로 다시 계산한다 **[실측]**. 별도 캐시 감시는 만들지 않는다.
+
+원문 이름을 바꾸면 Obsidian의 **내부 링크 자동 업데이트** 설정에 따라 답글의 부모 링크도 바뀐다. 설정을 켠 상태에서 확인했다 **[실측]**. 꺼져 있으면 연결이 끊어지므로 README에 적는다.
+
+**완료 조건** — 생성 취소, 연속 클릭, 동명 파일, 한글·따옴표 경로, 금지 문자, 부모 이동·삭제, 자기 참조, 순환, 다단계 연결, 다른 그룹, 필터 제외를 시험한다. 한 번에 파일 하나만 생기고, 의도한 접힘을 제외하면 모든 노트가 정확히 한 번 표시된다.
 
 ## 4. 공통 검증과 배포 기준
 
-### 단계별 자동 단위 테스트 (`npm test`)
+### 단위 테스트
 
-Node 24 + `esbuild` + `node --test`로 순수 함수 모듈을 매 단계 검증한다.
-
-| 단계 | 테스트 대상 모듈 | 핵심 검증 사례 |
+| 단계 | 대상 | 핵심 사례 |
 |---|---|---|
-| 0 | `src/view-options.ts`, `src/model/stable-file-id.ts` | 누락/비정상 옵션 폴백, `WeakMap` rename 동일성 유지 |
-| 1 | `src/integrations/tasks-transform.ts`, `src/integrations/hotkeys.ts` | 동일 문자열 no-op, 한 줄 교체, 다중 줄 반복 작업, 삭제(단일/중간/마지막 줄), `[]` vs `undefined`, `Mod` 매핑, 충돌 감지 |
-| 2 | `src/model/feed-rows.ts` (접기 부분) | `fileId` 기반 접힘 유지, 삭제 ID 정리 |
-| 3 | `src/model/feed-rows.ts` (그룹 부분) | 그룹 미설정 vs 모두 빈 값, 동명 다른 타입 `Value` 키 충돌, 임시 빈 그룹 유지 |
-| 4 | `src/render/recursion-guard.ts` | 중첩 동일 파일 탐지 및 해제 |
-| 5 | `src/ui/NoteMeta.tsx` 헬퍼 | `getAllTags` 대소문자 비구분 중복 제거, 날짜 포맷 빈 값 |
-| 6 | `src/ui/ExpandableBody.tsx` 헬퍼 | 히스테리시스 경계(`maxHeight` ±24px), 옵션 파서 |
-| 7 | `src/model/threads.ts`, `src/commands/create-reply.ts` 헬퍼 | 자기 참조, 2노드·꼬리 달린 순환, 다단계 평탄화, 특수문자 파일명/YAML 직렬화, 중복 회피 |
+| 0 | `view-options.ts` | 누락, 잘못된 형식, 허용하지 않는 값 |
+| 1 | `tasks-transform.ts`, `hotkeys.ts` | 변경 없음, 반복 작업, 세 위치의 삭제, 한글 자판, 충돌 순서, 없어진 명령, 비공개 API 부재 |
+| 2~3 | `stable-file-id.ts`, `feed-rows.ts` | 접기, 고정, 없어진 그룹 복원, 필터에서 빠진 노트, 그룹 미설정과 빈 값 |
+| 5~6 | `tags.ts`, `overflow.ts` | 대소문자 중복, 두 기준 사이의 상태 유지 |
+| 7 | `threads.ts`, `reply.ts` | 부모보다 답글이 앞선 정렬, 순환, 꼬리 달린 순환, 2만 단계 연결, 파일명과 YAML |
 
-### 단계마다 반복할 수동·통합 시험
+부록의 순수 함수와 단축키 판정은 위 사례 일부를 담은 테스트 4개를 통과했다. 저장소로 옮길 때 나머지 사례를 추가한다.
+
+### 단계마다 반복할 시험
 
 | 범위 | 방법 | 통과 기준 |
 |---|---|---|
-| 빌드·단위 시험 | 격리한 작업 사본에서 최초 `npm ci` 후 `npm run build` 및 `npm test` | 타입 검사, 번들 생성 및 해당 단계 순수 함수 시험 통과 |
-| 데이터 보존 | 합성 노트에서 입력·저장·다시 열기, 즉시 스크롤·접기·필터 변경·모드 전환, 외부 편집 수행 | 예상한 파일과 줄만 변경되고 마지막 한글 음절까지 보존 |
-| 단축키 | Tasks 8.7.0과 Outliner 4.16.6 각각 켜기·끄기, 일반 탭·피드·두 창에서 같은 키 사용 | 포커스 대상 하나만 변경되고 키 충돌·중복 실행 없음 |
-| 위치·탐색 | 상단 노트, 목록 중간 긴 노트, 마지막 노트에서 키보드(`PageUp`/`PageDown`/`Esc`)와 마우스로 이동 | 제목·포커스·스크롤 위치가 일치하고 빈 영역이나 겹친 행 없음 |
-| 수명 관리 | 뷰 열기·닫기와 플러그인 비활성화·재활성화 10회 | 개발 계측의 살아있는 `NoteEmbed`·`ReadingNoteRenderer`·타이머·대기 작업·관찰자 카운터 === 0 |
-| 호환성·모바일 | 독립 Base와 노트에 삽입된 Base, 밝은·어두운 테마, 좁은 창, 가능하면 iOS·Android 실기기 | 터치 스크롤, 모바일 가상 키보드(`visualViewport`), 단축키/호버 비동작 확인; 시험 버전·플랫폼과 미시험 환경 구분 기록 |
+| 자동 검사 | `npm run lint`, `npm test`, `npm run build` | 모두 통과 |
+| 데이터 보존 | 입력 직후 스크롤, 접기, 필터 변경, 모드 전환, 외부 편집 | 예상한 파일과 줄만 바뀌고 마지막 한글 음절까지 남음 |
+| 단축키 | Tasks와 Outliner를 각각 켜고 끈 상태의 일반 탭, 피드, 분리된 창 | 포커스가 있는 편집기만 한 번 바뀜 |
+| 위치·탐색 | 처음, 중간의 긴 노트, 마지막에서 `PageUp`, `PageDown`, `Esc`, 마우스 | 제목, 포커스, 위치가 일치하고 빈 영역이나 겹침이 없음 |
+| 수명 | 뷰 열기·닫기와 플러그인 끄기·켜기 10회 | 개발용 카운터의 편집기, 타이머, 관찰자, 대기 작업이 0 |
+| 환경 | 독립 Base, 삽입한 Base, 밝은·어두운 테마, 좁은 창, 가능하면 iOS·Android | 시험한 환경과 하지 못한 환경을 구분해 기록 |
 
-### 대량 노트 성능 측정 하네스
+### 격리 환경에서 자동 시험하기
 
-1. `scripts/generate-fixture-vault.mjs`로 합성 노트 100개, 1,000개, 5,000개 세트를 재현 가능하게 생성한다. 긴 문서, 이미지, 체크박스, 그룹·답글이 많은 자료도 별도로 포함한다.
-2. 개발 빌드 계측(프로덕션 번들에서는 트리셰이킹/비활성)으로 다음 지표를 기록한다:
-   - **첫 편집 가능 시간(TTI)**: 뷰 열기 시작부터 첫 `NoteEmbed`의 `EditorView`가 마운트될 때까지의 시간.
-   - **프레임 간격 p95**: 100회 스크롤 이동 중 `requestAnimationFrame` 간격의 95백분위.
-   - **활성 인스턴스 수**: 정지한 10개 지점의 `NoteEmbed`/`ReadingNoteRenderer` 수, 뷰 닫은 뒤 잔존 카운터(`=== 0`).
-3. 동일한 기기·창 크기·테마·플러그인 조합에서 현재 0.3.0과 새 빌드를 번갈아 준비 실행 1회 후 5회 측정한다.
-4. 기본 설정에서 TTI와 프레임 간격 p95의 반복 측정 중앙값이 기준판보다 15% 넘게 악화하면 원인을 조사하고 같은 조건에서 다시 측정한다. **15%는 제안한 회귀 판정 기준**이다. 기능을 켠 상태의 비용은 기본 설정과 별도로 기록한다.
-5. 실제 편집기 수를 화면 안의 펼친 노트 수, 위아래 여유 행과 포커스 예외로 설명할 수 있어야 한다. 기존 1,000개 시험의 4~6개는 특정 창에서 관측된 값이다. 전체 결과 수가 늘었다는 이유로 편집기를 더 만들지 않는다.
+사용자의 보관함과 실행 중인 Obsidian을 건드리지 않고 시험할 수 있다. 이번 검토도 이 방법을 썼다.
 
-### 배포 전 확인표
+1. 빈 폴더에 합성 보관함과 프로필을 만든다. 프로필에 `obsidian-<버전>.asar`를 복사하고, `obsidian.json`에 보관함 경로와 `"updateDisabled": true`를 적는다.
+2. `Obsidian.exe --user-data-dir=<프로필> --remote-debugging-port=9333`으로 실행한다.
+3. 개발자 도구 프로토콜로 `localStorage["enable-plugin-<보관함 ID>"] = "true"`를 설정하고 새로고침해 플러그인을 켠다.
+4. 키와 마우스는 `Input.dispatchKeyEvent`와 `Input.dispatchMouseEvent`로 보낸다. JavaScript에서 만든 이벤트나 `click()`으로는 표 #1과 #7의 문제가 드러나지 않는다.
+5. 직접 실행한 프로세스만 종료한다.
 
-- [ ] 0단계 `version-bump.mjs` Node 전환, `bun.lock` 제거, `.github/workflows/release.yml` npm 통일, `package.json` `obsidian` 버전 고정 완료 확인.
-- [ ] 1단계 후 Tasks 통합 시험, 4단계 후 접기·그룹화·모드 전환 결합 시험, 7단계 후 전체 회귀 시험 결과를 각각 남긴다.
-- [ ] 데이터 손실, 다른 파일 변경, 이중 명령 실행, 편집기 누적(`> 0`)이 발견되면 그 단계의 변경을 분리하고 직전 통과 빌드로 재현 범위를 좁힌다. 노트 파일을 일괄 되돌리지 않는다.
-- [ ] 이름과 ID를 다시 확인한다. 새 플러그인의 버전, 최소 지원 버전(`1.10.0` vs `1.10.2+`), 설치·전환·복귀 방법, 내부 API 의존성(4개 격리 어댑터)과 미검증 환경을 문서화한다.
-- [ ] 배포물은 `main.js`, `manifest.json`, `styles.css`로 구성한다. 새 보관함에서 최종 설치를 검증하고 빌드 산출물(`main.js`, `node_modules/`, `dist-test/`)은 소스 관리에서 제외한다.
+이 방법으로도 실제 한글 입력기, 터치, 모바일은 확인할 수 없으므로 수동 시험을 남긴다.
+
+### 성능 측정
+
+1. `scripts/generate-fixture-vault.mjs`로 노트 100개, 1,000개, 5,000개를 재현 가능하게 만든다. 긴 글, 이미지, 체크박스, 그룹, 답글이 많은 자료도 포함한다.
+2. 뷰를 연 뒤 첫 편집기가 나타날 때까지의 시간, 100회 스크롤 중 프레임 간격의 95백분위, 멈춘 10개 지점의 편집기 수를 기록한다.
+3. 같은 기기와 설정에서 0.3.0과 새 빌드를 번갈아 준비 실행 1회 후 5회 측정한다. 중앙값이 15% 넘게 나빠지면 원인을 조사한다. 15%는 제안한 기준이다.
+4. 5,000개에서는 `onDataUpdated()` 한 번의 처리 시간도 잰다. 저장할 때마다 모든 행과 스레드를 다시 계산하므로 여기서 먼저 느려질 수 있다.
+5. 편집기 수는 보이는 노트, 위아래 여유 행, 포커스 예외로 설명할 수 있어야 한다. 기존 1,000개 시험의 4~6개는 특정 창에서 관측한 값이며 고정 상한이 아니다.
+
+### 배포 전 확인
+
+- [ ] 데이터 손실, 다른 파일 변경, 이중 실행, 편집기 누적이 하나라도 있으면 배포하지 않는다. 해당 단계의 변경을 분리하고 직전 통과 빌드와 비교한다. 노트 파일을 일괄로 되돌리지 않는다.
+- [ ] 이름과 ID를 다시 검색한다.
+- [ ] README에 설치, 전환, 복귀 방법, 비공개 API 의존성, 시험한 버전, 시험하지 못한 환경을 적는다. 새 뷰를 끄면 기존 **Feed**로 돌아갈 수 있고 편집한 노트와 답글 파일은 남는다.
+- [ ] 태그, `manifest.json`, `versions.json`의 버전이 일치한다. 배포물은 `main.js`, `manifest.json`, `styles.css`다. 새 보관함에 설치해 확인한다.
+
+### 아직 확인하지 못한 항목
+
+| 항목 | 확인 단계 | 문제가 있을 때 |
+|---|---|---|
+| 분리된 창에서 단축키 리스너가 Obsidian보다 늦게 실행되는지 | 1 | 분리된 창에서는 전용 명령에 키를 지정하도록 안내 |
+| 실제 Windows 한글 입력기로 조합 중 접기·모드 전환 | 2, 4 | 조합이 끝난 다음 프레임에 언마운트 |
+| 창 전환 중 포커스 고정 유지 | 2 | 창이 다시 활성화된 뒤 해제 여부 판정 |
+| Obsidian 1.16.2 이외의 버전, Tasks 8.8.1 | 0, 1 | `minAppVersion`과 지원 버전 조정 |
+| 모바일의 임베드 편집과 가상 키보드 | 4 | README에 미지원으로 표시하거나 `isDesktopOnly` 설정 |
+| 노트 5,000개의 갱신 비용 | 3, 7 | 변경된 파일만 부모 링크를 다시 해석 |
 
 ## 5. 참고 자료
 
@@ -374,3 +397,422 @@ Node 24 + `esbuild` + `node --test`로 순수 함수 모듈을 매 단계 검증
 - [Tasklines의 Tasks API 호출](https://github.com/casazium/tasklines/blob/1.14.0/src/writer.ts#L40-L47)
 - [Feed View의 가상 목록과 편집기 생성 방식](https://github.com/decaf-dev/obsidian-feed-view/blob/0.5.0/README.md#L183-L191)
 - [Stream for Bases의 그룹화와 뷰 옵션](https://github.com/hanswug/obsidian-bases-stream/blob/0.3.3/README.md#L138-L167)
+- [Obsidian API 1.16.0 타입 정의](https://github.com/obsidianmd/obsidian-api/blob/3dd534d82a0bba0cc383657c95d83fa351646d72/obsidian.d.ts)
+
+## 부록 A. 확인한 코드
+
+아래 코드는 현재 소스의 사본에 적용해 `obsidian` 1.11.4와 1.16.0 타입 검사, ESLint, 빌드를 통과했다. A-1, A-2, A-4는 격리된 Obsidian에서도 실행했다. A-3과 A-6은 단위 테스트로만 확인했고 아직 화면에 연결하지 않았다. 원본 저장소에는 적용하지 않았다.
+
+### A-1. Tasks 줄 편집 (`src/integrations/tasks-transform.ts`)
+
+```ts
+export interface Pos { line: number; ch: number }
+export interface LineEdit { from: Pos; to: Pos; text: string; cursor: Pos }
+
+const CHECKBOX = /^[\s>]*(?:[-*+]|\d+[.)]) +\[.\]/u;
+
+/** Mirrors the edit and caret rules of Tasks' own "Toggle task done" command. */
+export function planLineEdit(
+  before: string,
+  after: string,
+  cursor: Pos,
+  isLastLine: boolean,
+): LineEdit | null {
+  if (after === before) return null;
+  const { line } = cursor;
+  if (after === "" && !isLastLine) {
+    return { from: { line, ch: 0 }, to: { line: line + 1, ch: 0 }, text: "", cursor: { line, ch: 0 } };
+  }
+  const lines = after.split("\n");
+  const last = lines[lines.length - 1];
+  const becameCheckbox = !CHECKBOX.test(before) && CHECKBOX.test(after);
+  return {
+    from: { line, ch: 0 },
+    to: { line, ch: before.length },
+    text: after,
+    cursor: {
+      line: line + lines.length - 1,
+      ch: becameCheckbox ? last.length : Math.min(cursor.ch, last.length),
+    },
+  };
+}
+```
+
+### A-2. 명령과 단축키 연결 (`src/commands/toggle-task.ts`, `src/integrations/hotkeys.ts`)
+
+`main.ts`의 `onload()`에서 `registerToggleTask(this, () => this.settings.reuseTasksHotkey)`를 호출한다.
+
+```ts
+import { App, Editor, MarkdownFileInfo, Plugin } from "obsidian";
+import { winningCommandId } from "../integrations/hotkeys";
+import { planLineEdit } from "../integrations/tasks-transform";
+import { isFeedEmbed } from "../note-embed";
+
+const TASKS_TOGGLE = "obsidian-tasks-plugin:toggle-done";
+
+interface PrivateApp {
+  plugins?: { plugins?: Record<string, { apiV1?: TasksApi } | undefined> };
+  commands?: { commands?: Record<string, { checkCallback?(checking: boolean): unknown } | undefined> };
+}
+interface TasksApi { executeToggleTaskDoneCommand?(line: string, path: string): string }
+
+export function toggleTaskDone(app: App, checking: boolean, editor: Editor, ctx: MarkdownFileInfo): boolean {
+  if (!isFeedEmbed(ctx) || !ctx.file) return false;
+  // Look the API up every time: Tasks can be disabled or updated meanwhile.
+  const api = (app as unknown as PrivateApp).plugins?.plugins?.["obsidian-tasks-plugin"]?.apiV1;
+  if (typeof api?.executeToggleTaskDoneCommand !== "function") return false;
+  const selections = editor.listSelections();
+  if (selections.length !== 1 || selections[0].anchor.line !== selections[0].head.line) return false;
+  if (checking) return true;
+
+  const cursor = editor.getCursor();
+  const before = editor.getLine(cursor.line);
+  const after = api.executeToggleTaskDoneCommand(before, ctx.file.path);
+  const edit = planLineEdit(before, after, cursor, cursor.line === editor.lastLine());
+  if (edit) {
+    editor.transaction(
+      { changes: [{ from: edit.from, to: edit.to, text: edit.text }], selection: { from: edit.cursor } },
+      "input.toggle-task", // Without an origin, undo would merge this with recent typing.
+    );
+  }
+  return true;
+}
+
+export function registerToggleTask(plugin: Plugin, reuseTasksHotkey: () => boolean) {
+  const { app } = plugin;
+  plugin.addCommand({
+    id: "toggle-task-done",
+    name: "Toggle task done",
+    icon: "check-in-circle",
+    editorCheckCallback: (checking, editor, ctx) => toggleTaskDone(app, checking, editor, ctx),
+  });
+
+  // Obsidian handles hotkeys on window (capture) and stops propagation, so
+  // only another listener on the same window still sees the event.
+  const onKeydown = (event: KeyboardEvent) => {
+    if (!event.defaultPrevented || event.isComposing || event.repeat || !reuseTasksHotkey()) return;
+    if (winningCommandId(app, event) !== TASKS_TOGGLE) return;
+    // In a normal tab the original command has already done the work.
+    if ((app as unknown as PrivateApp).commands?.commands?.[TASKS_TOGGLE]?.checkCallback?.(true)) return;
+    const ctx = app.workspace.activeEditor;
+    if (ctx?.editor?.hasFocus()) toggleTaskDone(app, false, ctx.editor, ctx);
+  };
+  plugin.registerDomEvent(window, "keydown", onKeydown, { capture: true });
+  plugin.registerEvent(
+    app.workspace.on("window-open", (_, win) => {
+      plugin.registerDomEvent(win, "keydown", onKeydown, { capture: true });
+    }),
+  );
+}
+```
+
+```ts
+import { App, Keymap } from "obsidian";
+
+interface PrivateApp {
+  hotkeyManager?: { bake?(): void; bakedHotkeys?: unknown[]; bakedIds?: string[] };
+  commands?: { commands?: Record<string, { checkCallback?(checking: boolean): unknown }> };
+}
+const matcher = Keymap as unknown as { isMatch?(hotkey: unknown, context: unknown): boolean };
+
+export function hotkeyContext(event: KeyboardEvent) {
+  const held = [event.altKey && "Alt", event.ctrlKey && "Ctrl", event.metaKey && "Meta", event.shiftKey && "Shift"];
+  // Letters and digits must match under a Hangul layout, where event.key is a jamo.
+  const code = event.keyCode;
+  const latin = (code >= 65 && code <= 90) || (code >= 48 && code <= 57);
+  return { modifiers: held.filter(Boolean).join(","), key: event.key, vkey: latin ? String.fromCharCode(code) : event.key };
+}
+
+/** The command Obsidian runs for this key: the first registered match wins. */
+export function winningCommandId(app: App, event: KeyboardEvent): string | null {
+  const { hotkeyManager, commands } = app as unknown as PrivateApp;
+  if (typeof matcher.isMatch !== "function" || typeof hotkeyManager?.bake !== "function") return null;
+  hotkeyManager.bake();
+  const { bakedHotkeys, bakedIds } = hotkeyManager;
+  if (!Array.isArray(bakedHotkeys) || !Array.isArray(bakedIds)) return null;
+  const context = hotkeyContext(event);
+  const index = bakedHotkeys.findIndex(
+    (hotkey, i) => !!commands?.commands?.[bakedIds[i]] && matcher.isMatch?.(hotkey, context),
+  );
+  return index < 0 ? null : bakedIds[index];
+}
+```
+
+### A-3. 행 모델과 포커스 고정 (`src/model/feed-rows.ts`)
+
+```ts
+import { flattenThreads } from "./threads";
+
+export interface GroupInput<F> { id: string; label: string | null; files: F[] }
+export interface Pin<F> { file: F; groupId: string; groupLabel: string | null; groupIndex: number; index: number }
+export type FeedRow<F> =
+  | { kind: "group"; key: string; groupId: string; label: string; count: number; collapsed: boolean }
+  | { kind: "note"; key: string; file: F; groupId: string; indexInGroup: number; depth: 0 | 1; replyCount: number; collapsed: boolean };
+
+/** Keeps the focused note where it was until focus leaves. */
+export function applyPin<F>(groups: GroupInput<F>[], pin: Pin<F> | null): GroupInput<F>[] {
+  if (!pin || !groups.some((g) => g.files.includes(pin.file))) return groups;
+  const result = groups.map((g) => ({ ...g, files: g.files.filter((f) => f !== pin.file) }));
+  let target = result.find((g) => g.id === pin.groupId);
+  if (!target) {
+    target = { id: pin.groupId, label: pin.groupLabel, files: [] };
+    result.splice(Math.min(pin.groupIndex, result.length), 0, target);
+  }
+  target.files.splice(Math.min(pin.index, target.files.length), 0, pin.file);
+  return result.filter((g) => g.files.length > 0);
+}
+
+export function buildRows<F>(
+  groups: GroupInput<F>[],
+  options: {
+    idOf: (file: F) => string;
+    collapsedNotes: ReadonlySet<string>;
+    collapsedGroups: ReadonlySet<string>;
+    parentOf?: (file: F) => F | null;
+  },
+): FeedRow<F>[] {
+  const rows: FeedRow<F>[] = [];
+  for (const group of groups) {
+    if (group.label !== null) {
+      const collapsed = options.collapsedGroups.has(group.id);
+      rows.push({ kind: "group", key: `g:${group.id}`, groupId: group.id, label: group.label, count: group.files.length, collapsed });
+      if (collapsed) continue;
+    }
+    const position = new Map(group.files.map((file, index) => [file, index]));
+    const threads = flattenThreads(group.files, options.parentOf ?? (() => null));
+    const replyCount = new Map<F, number>();
+    for (const t of threads) if (t.depth) replyCount.set(t.root, (replyCount.get(t.root) ?? 0) + 1);
+    for (const { file, depth, root } of threads) {
+      if (depth === 1 && options.collapsedNotes.has(options.idOf(root))) continue;
+      const id = options.idOf(file);
+      rows.push({
+        kind: "note", key: `n:${id}`, file, groupId: group.id, indexInGroup: position.get(file) ?? 0,
+        depth, replyCount: replyCount.get(file) ?? 0, collapsed: options.collapsedNotes.has(id),
+      });
+    }
+  }
+  return rows;
+}
+```
+
+### A-4. 임베드의 모드 전환과 저장 경합 수정
+
+현재 [note-embed.ts](../src/note-embed.ts)와 [FeedNote.tsx](../src/FeedNote.tsx)에 대한 변경이다. `FeedView`와 `FeedReactView`는 `displayMode` 값을 `mode`로 전달하기만 한다. 클래스 이름은 치환 전의 `bases-feed-*`이므로 0단계 규칙에 따라 바꾼다.
+
+```diff
+--- a/src/note-embed.ts
++++ b/src/note-embed.ts
+@@ -9,4 +9,6 @@
+   loadFile(): Promise<void>;
+   showEditor(position?: { x: number; y: number }): void;
++  showPreview(save?: boolean): void;
++  savePromise?: Promise<unknown> | null;
+   getMode(): string;
+   requestSave?: { run(): void };
+@@ -26,8 +28,16 @@
+ 
+ const renderedFiles = new WeakMap<Element, TFile>();
++// A card can be recreated before the write started by its predecessor ends.
++const pendingSaves = new WeakMap<TFile, Promise<unknown>>();
++
++const feedEmbeds = new WeakSet<object>();
++export const isFeedEmbed = (ctx: object) => feedEmbeds.has(ctx);
++
++export type DisplayMode = "live" | "reading";
+ 
+ export class NoteEmbed extends Component {
+   private disposed = false;
+   private embed?: MarkdownEmbed;
++  private ready = false;
+ 
+   constructor(
+@@ -35,4 +45,5 @@
+     private readonly file: TFile,
+     private readonly host: HTMLElement,
++    private mode: DisplayMode,
+   ) {
+     super();
+@@ -53,4 +64,6 @@
+     }
+     renderedFiles.set(this.host, this.file);
++    await pendingSaves.get(this.file);
++    if (this.disposed) return;
+     const container = this.host.createDiv({ cls: "bases-feed-embed" });
+     try {
+@@ -69,12 +82,16 @@
+         typeof embed.loadFile === "function" &&
+         typeof embed.showEditor === "function" &&
++        typeof embed.showPreview === "function" &&
+         typeof embed.getMode === "function"
+       ) {
+         embed.editable = true;
+         this.embed = embed;
++        feedEmbeds.add(embed);
+         this.addChild(embed);
+         await embed.loadFile();
+         if (this.disposed) return;
+-        this.openEditor(embed);
++        this.attachListeners(embed);
++        this.ready = true;
++        if (this.mode === "live") this.showLiveEditor(embed);
+         placeholder.remove();
+         return;
+@@ -91,5 +108,13 @@
+   }
+ 
+-  private openEditor(embed: MarkdownEmbed) {
++  setMode(mode: DisplayMode) {
++    this.mode = mode;
++    if (!this.embed || !this.ready) return; // open() applies the latest mode.
++    // Obsidian saves the pending text and renders that same text.
++    if (mode === "reading") this.embed.showPreview(true);
++    else if (this.embed.getMode() === "preview") this.showLiveEditor(this.embed);
++  }
++
++  private showLiveEditor(embed: MarkdownEmbed) {
+     // showEditor normally focuses the editor. Preloading another row must
+     // leave the active caret, selection and scroll position untouched.
+@@ -101,5 +126,7 @@
+       this.host.inert = false;
+     }
++  }
+ 
++  private attachListeners(embed: MarkdownEmbed) {
+     this.registerDomEvent(this.host, "focusout", (event) => {
+       if (!this.host.contains(event.relatedTarget as Node | null)) {
+@@ -109,5 +136,6 @@
+     // A command can switch Obsidian embeds back to reading view.
+     this.registerDomEvent(this.host, "click", (event) => {
+-      if (embed.getMode() !== "preview" || event.defaultPrevented) return;
++      if (this.mode !== "live" || embed.getMode() !== "preview" || event.defaultPrevented)
++        return;
+       if (
+         (event.target as Element).closest(
+@@ -161,4 +189,6 @@
+     renderedFiles.delete(this.host);
+     this.flush();
++    const saving = this.embed?.savePromise;
++    if (saving) pendingSaves.set(this.file, saving.catch(() => undefined));
+   }
+ 
+--- a/src/FeedNote.tsx
++++ b/src/FeedNote.tsx
+@@ -1,6 +1,6 @@
+ import { TFile } from "obsidian";
+-import { useLayoutEffect, useRef } from "react";
++import { useEffect, useLayoutEffect, useRef } from "react";
+ import { useApp } from "./hooks";
+-import { NoteEmbed } from "./note-embed";
++import { DisplayMode, NoteEmbed } from "./note-embed";
+ 
+ // Spread editor creation over frames when the viewport changes completely.
+@@ -35,4 +35,5 @@
+   file: TFile;
+   showProperties: boolean;
++  mode: DisplayMode;
+   scrolling: boolean;
+   enqueue: ReturnType<typeof createEditorQueue>;
+@@ -42,4 +43,5 @@
+   file,
+   showProperties,
++  mode,
+   scrolling,
+   enqueue,
+@@ -48,9 +50,13 @@
+   const hostRef = useRef<HTMLDivElement>(null);
+   const initiallyScrolling = useRef(scrolling);
++  const noteRef = useRef<NoteEmbed | null>(null);
++  const latestMode = useRef(mode);
++  latestMode.current = mode;
+ 
+   useLayoutEffect(() => {
+     const host = hostRef.current;
+     if (!host) return;
+-    const note = new NoteEmbed(app, file, host);
++    const note = new NoteEmbed(app, file, host, latestMode.current);
++    noteRef.current = note;
+     note.load();
+     const placeholder = host.createDiv({
+@@ -72,8 +78,15 @@
+       win.clearTimeout(timer);
+       note.unload();
++      noteRef.current = null;
+       host.empty();
+     };
+   }, [app, file, enqueue]);
+ 
++  // Switch the mounted embed in place. Only editor creation needs the queue.
++  useEffect(() => {
++    if (mode === "reading") noteRef.current?.setMode(mode);
++    else return enqueue(() => noteRef.current?.setMode(mode));
++  }, [mode, enqueue]);
++
+   return (
+     <div
+```
+
+### A-5. 테스트 실행기 (`scripts/test.mjs`)
+
+`tests/obsidian-stub.ts`에는 테스트 대상이 실행 중에 쓰는 값만 둔다. 현재는 `Keymap.isMatch` 하나다.
+
+```js
+import { spawnSync } from "node:child_process";
+import { globSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import esbuild from "esbuild";
+
+const outdir = mkdtempSync(path.join(tmpdir(), "live-feed-test-"));
+try {
+  await esbuild.build({
+    entryPoints: globSync("tests/**/*.test.ts"),
+    bundle: true, platform: "node", format: "esm", outdir,
+    outExtension: { ".js": ".mjs" }, sourcemap: "inline",
+    alias: { obsidian: path.resolve("tests/obsidian-stub.ts") },
+  });
+  const files = globSync("**/*.test.mjs", { cwd: outdir }).map((f) => path.join(outdir, f));
+  process.exitCode = spawnSync(process.execPath, ["--test", ...files], { stdio: "inherit" }).status ?? 1;
+} finally {
+  rmSync(outdir, { recursive: true, force: true });
+}
+```
+
+### A-6. 스레드 평탄화 (`src/model/threads.ts`)
+
+```ts
+export interface ThreadRow<F> { file: F; depth: 0 | 1; root: F }
+
+/** One-level threads. Every input file is returned exactly once. */
+export function flattenThreads<F>(files: F[], parentOf: (file: F) => F | null): ThreadRow<F>[] {
+  const members = new Set(files);
+  const rootOf = new Map<F, F | null>(); // null: the chain ends in a cycle
+  for (const file of files) {
+    const path = new Set<F>();
+    let current = file;
+    let root: F | null;
+    for (;;) {
+      const known = rootOf.get(current);
+      if (known !== undefined) { root = known; break; }
+      if (path.has(current)) { root = null; break; }
+      path.add(current);
+      const parent = parentOf(current);
+      if (!parent || parent === current || !members.has(parent)) { root = current; break; }
+      current = parent;
+    }
+    for (const node of path) rootOf.set(node, root);
+  }
+  const replies = new Map<F, F[]>();
+  const roots: F[] = [];
+  for (const file of files) {
+    const root = rootOf.get(file);
+    if (!root || root === file) { roots.push(file); continue; }
+    const list = replies.get(root);
+    if (list) list.push(file);
+    else replies.set(root, [file]);
+  }
+  return roots.flatMap((root) => [
+    { file: root, depth: 0 as const, root },
+    ...(replies.get(root) ?? []).map((file) => ({ file, depth: 1 as const, root })),
+  ]);
+}
+```
