@@ -1,5 +1,6 @@
 import {
   defaultRangeExtractor,
+  elementScroll,
   measureElement,
   observeElementOffset,
   Range,
@@ -56,15 +57,22 @@ export function useFeedList<F>({
     [pinned, pressed],
   );
 
+  /** Where the list has scrolled to since the last scroll event. */
+  const target = useRef<number | null>(null);
   const list = useVirtualizer<HTMLElement, HTMLDivElement>({
     count: rows.length,
     getScrollElement: () => scrollElement,
     getItemKey: useCallback((index: number) => rows[index].key, [rows]),
     // Match the rounded row measurements on high-DPI displays.
     observeElementOffset: (instance, update) =>
-      observeElementOffset(instance, (offset, scrolling) =>
-        update(Math.round(offset), scrolling),
-      ),
+      observeElementOffset(instance, (offset, scrolling) => {
+        target.current = null;
+        update(Math.round(offset), scrolling);
+      }),
+    scrollToFn: (offset, options, instance) => {
+      target.current = offset + (options.adjustments ?? 0);
+      elementScroll(offset, options, instance);
+    },
     // Rows of a hidden tab have no height. Keep what is already known.
     measureElement: (element, entry, instance) =>
       measureElement(element, entry, instance) ||
@@ -78,10 +86,25 @@ export function useFeedList<F>({
   // Compensate for size changes above the viewport, never for typing
   // inside a long note that straddles the top of the viewport. While something
   // else keeps a row in place, that already covers these changes.
-  list.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, instance) =>
-    pressedKey === null &&
-    !isHolding() &&
-    item.end <= (instance.scrollOffset ?? 0);
+  list.shouldAdjustScrollPositionOnItemSizeChange = (
+    item,
+    _delta,
+    instance,
+  ) => {
+    if (pressedKey !== null || isHolding()) return false;
+    // The list corrects the offset of the last scroll event. If the feed has
+    // jumped elsewhere since then, that would take it back.
+    const offset = instance.scrollOffset ?? 0;
+    const known = target.current ?? offset;
+    const { scrollTop, scrollHeight, clientHeight } = scrollElement;
+    const cutOff =
+      scrollTop < known && scrollTop + clientHeight >= scrollHeight - 1;
+    if (Math.abs(scrollTop - known) > 1 && !cutOff) {
+      instance.scrollOffset = offset + Math.round(scrollTop - known);
+      target.current = scrollTop;
+    }
+    return item.end <= (instance.scrollOffset ?? 0);
+  };
 
   // Read before getTotalSize(): both use the measurements of this render.
   const items = list.getVirtualItems();

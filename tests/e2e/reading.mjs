@@ -168,6 +168,32 @@ await suite(
       await sleep(100);
       equal(await editors(app), 0, "click on the text");
     },
+    "a jump is not taken back when a note above changes its height": async (
+      app,
+    ) => {
+      const result = await app.run(async () => {
+        const scroller = window.e2e.leaf().querySelector(".bases-view");
+        const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+        scroller.scrollTop = 3000;
+        await wait(600);
+        // Start inside a row, so that the list keeps the one above it mounted.
+        const top = window.e2e
+          .rows()
+          .find((row) => row.offsetTop + row.offsetHeight > 3000);
+        scroller.scrollTop = top.offsetTop + 100;
+        await wait(600);
+        const above = window.e2e
+          .rows()
+          .find((row) => Number(row.dataset.index) === top.dataset.index - 1);
+        await new Promise(requestAnimationFrame);
+        // Both reach the list in this frame, before the scroll event.
+        above.firstElementChild.style.paddingBottom = "50px";
+        scroller.scrollTop = 0;
+        await wait(200);
+        return scroller.scrollTop;
+      });
+      equal(result, 0);
+    },
     "a checkbox works and an external change appears": async (app) => {
       await app.click(await app.at("input[type=checkbox]", "R 02"));
       await app.until(
