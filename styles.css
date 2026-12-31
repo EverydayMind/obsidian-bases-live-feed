@@ -16,16 +16,24 @@
   position: sticky;
   top: 0;
   z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   background-color: var(--background-primary);
   border-bottom: 1px solid var(--background-modifier-border);
   padding: 8px 20px;
   font-size: var(--font-ui-large);
   font-weight: 600;
   color: var(--text-normal);
+  box-shadow: 0 2px 8px var(--background-modifier-box-shadow);
+}
+
+.bases-live-feed-sticky-title {
+  flex: 1;
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
 }
 
 .bases-live-feed-list {
@@ -53,6 +61,128 @@
   font-size: var(--font-ui-medium);
 }
 
+/* A group has no gap below it, so its row matches the visible bar. */
+.bases-live-feed-list-item.is-group {
+  padding-bottom: 0;
+}
+
+.bases-live-feed-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 40px;
+  color: var(--text-muted);
+  font-size: var(--font-ui-medium);
+}
+
+.bases-live-feed-group-label {
+  min-width: 0;
+  color: var(--text-normal);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bases-live-feed-count {
+  flex: none;
+  margin-inline-start: 4px;
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+
+.bases-live-feed-toggle {
+  flex: none;
+  padding: 2px;
+  height: auto;
+}
+
+.mod-rtl .bases-live-feed-toggle[aria-expanded="false"] svg {
+  transform: scaleX(-1);
+}
+
+.bases-live-feed-icon {
+  display: flex;
+}
+
+.bases-live-feed-end {
+  margin-inline-start: auto;
+}
+
+/* Keeps the bar as tall as its title. */
+.bases-live-feed-mode {
+  flex: none;
+  height: auto;
+  margin-block: -4px;
+  padding: 4px;
+}
+
+.bases-live-feed-mode[aria-pressed="true"] {
+  color: var(--text-accent);
+}
+
+.bases-live-feed-entry-heading {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.bases-live-feed-entry-heading > [role="heading"] {
+  min-width: 0;
+}
+
+.bases-live-feed-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+.bases-live-feed-tag {
+  padding: 0 6px;
+  border-radius: var(--tag-radius, 8px);
+  background-color: var(--tag-background);
+  color: var(--tag-color);
+  overflow-wrap: anywhere;
+}
+
+.bases-live-feed-list-item.is-reply {
+  margin-inline-start: 24px;
+  padding-inline-start: 16px;
+  border-inline-start: 2px solid var(--background-modifier-border);
+}
+
+/* Unlike hidden, clip does not scroll when a covered link gets focus. */
+.bases-live-feed-body.is-limited {
+  overflow: clip;
+}
+
+.bases-live-feed-body.is-clamped {
+  mask-image: linear-gradient(to top, transparent, black 48px);
+}
+
+/* Contain margins, so that the measured height is the whole note. */
+.bases-live-feed-body-content {
+  display: flow-root;
+}
+
+.bases-live-feed-more {
+  margin-top: 8px;
+}
+
+.bases-live-feed-reply textarea {
+  width: 100%;
+  min-height: 8em;
+  resize: vertical;
+}
+
+.bases-live-feed-reply .setting-item-control input {
+  width: 100%;
+}
+
 .bases-live-feed-entry-header {
   padding: 8px 0;
   margin-bottom: 8px;
@@ -60,6 +190,8 @@
 }
 
 .bases-live-feed-entry-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: var(--font-ui-large);
   font-weight: 600;
   color: var(--text-normal);
@@ -68,7 +200,7 @@
 }
 
 .bases-live-feed-entry-title:hover {
-  color: var(--interactive-accent);
+  color: var(--text-accent);
 }
 
 .bases-live-feed-entry-markdown {
@@ -147,6 +279,6 @@
   color: var(--text-error);
   font-size: var(--font-ui-small);
   padding: 12px;
-  background-color: var(--background-modifier-error);
-  border-radius: 4px;
+  border: 1px solid currentcolor;
+  border-radius: var(--radius-s);
 }

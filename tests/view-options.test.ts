@@ -12,10 +12,30 @@ test("missing values use the declared defaults", () => {
     ),
   );
   assert.deepEqual(read({}), read(declared));
+  assert.deepEqual(Object.keys(read({})).sort(), Object.keys(declared).sort());
 });
 
 test("only a real true turns a toggle on", () => {
-  for (const value of ["true", 1, null, {}, []])
-    assert.equal(read({ showProperties: value }).showProperties, false);
-  assert.equal(read({ showProperties: true }).showProperties, true);
+  const toggles = [
+    "showCreated",
+    "showModified",
+    "showTags",
+    "enableThreads",
+    "showProperties",
+  ] as const;
+  for (const key of toggles) {
+    for (const value of ["true", 1, null, {}, []])
+      assert.equal(read({ [key]: value })[key], false);
+    assert.equal(read({ [key]: true })[key], true);
+  }
+});
+
+test("unknown dropdown values fall back, and YAML numbers are accepted", () => {
+  for (const value of ["source", "", null, true, ["reading"], {}])
+    assert.equal(read({ displayMode: value }).displayMode, "live");
+  assert.equal(read({ displayMode: "reading" }).displayMode, "reading");
+  for (const value of ["100", -320, "480px", "toString", NaN, null, [320, 1]])
+    assert.equal(read({ readingMaxHeight: value }).readingMaxHeight, 0);
+  assert.equal(read({ readingMaxHeight: "720" }).readingMaxHeight, 720);
+  assert.equal(read({ readingMaxHeight: 480 }).readingMaxHeight, 480);
 });

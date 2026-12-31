@@ -25,7 +25,8 @@ function findAsar() {
     ? readdirSync(dir).filter((f) => /^obsidian-[\d.]+\.asar$/.test(f))
     : [];
   found.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-  if (!found.length) throw new Error("Set OBSIDIAN_ASAR to obsidian-<version>.asar");
+  if (!found.length)
+    throw new Error("Set OBSIDIAN_ASAR to obsidian-<version>.asar");
   return path.join(dir, found[found.length - 1]);
 }
 
@@ -33,8 +34,15 @@ function findAsar() {
  * files: vault path -> content.
  * plugins: extra plugin folders (E2E_PLUGINS_DIR/<id>) to install and enable.
  */
-export async function start({ files = {}, plugins = [], hotkeys = {}, config = {}, plugin = ROOT } = {}) {
-  const exe = process.env.OBSIDIAN_EXE ?? "C:/Program Files/Obsidian/Obsidian.exe";
+export async function start({
+  files = {},
+  plugins = [],
+  hotkeys = {},
+  config = {},
+  plugin = ROOT,
+} = {}) {
+  const exe =
+    process.env.OBSIDIAN_EXE ?? "C:/Program Files/Obsidian/Obsidian.exe";
   const asar = findAsar();
   const base = mkdtempSync(path.join(tmpdir(), "live-feed-e2e-"));
   const vault = path.join(base, "vault");
@@ -42,7 +50,12 @@ export async function start({ files = {}, plugins = [], hotkeys = {}, config = {
   const write = (file, value) => {
     const target = path.join(vault, file);
     mkdirSync(path.dirname(target), { recursive: true });
-    writeFileSync(target, typeof value === "string" ? value : JSON.stringify(value));
+    writeFileSync(
+      target,
+      typeof value === "string" || value instanceof Uint8Array
+        ? value
+        : JSON.stringify(value),
+    );
   };
   mkdirSync(profile, { recursive: true });
   cpSync(asar, path.join(profile, path.basename(asar)));
@@ -56,7 +69,15 @@ export async function start({ files = {}, plugins = [], hotkeys = {}, config = {
   );
   writeFileSync(
     path.join(profile, `${VAULT_ID}.json`),
-    JSON.stringify({ x: 60, y: 40, width: 1100, height: 850, isMaximized: false, devTools: false, zoom: 0 }),
+    JSON.stringify({
+      x: 60,
+      y: 40,
+      width: 1100,
+      height: 850,
+      isMaximized: false,
+      devTools: false,
+      zoom: 0,
+    }),
   );
   const own = "bases-live-feed";
   const target = path.join(vault, ".obsidian/plugins", own);
@@ -64,10 +85,24 @@ export async function start({ files = {}, plugins = [], hotkeys = {}, config = {
   for (const f of ["main.js", "manifest.json", "styles.css"])
     cpSync(path.join(plugin, f), path.join(target, f));
   for (const id of plugins)
-    cpSync(path.join(process.env.E2E_PLUGINS_DIR ?? "", id), path.join(vault, ".obsidian/plugins", id), { recursive: true });
+    cpSync(
+      path.join(process.env.E2E_PLUGINS_DIR ?? "", id),
+      path.join(vault, ".obsidian/plugins", id),
+      { recursive: true },
+    );
   write(".obsidian/community-plugins.json", [own, ...plugins]);
-  write(".obsidian/core-plugins.json", { bases: true, "command-palette": true, "page-preview": true, sync: false });
-  write(".obsidian/app.json", { livePreview: true, alwaysUpdateLinks: true, showInlineTitle: false, ...config });
+  write(".obsidian/core-plugins.json", {
+    bases: true,
+    "command-palette": true,
+    "page-preview": true,
+    sync: false,
+  });
+  write(".obsidian/app.json", {
+    livePreview: true,
+    alwaysUpdateLinks: true,
+    showInlineTitle: false,
+    ...config,
+  });
   write(".obsidian/hotkeys.json", hotkeys);
   for (const [file, content] of Object.entries(files)) write(file, content);
 
@@ -85,7 +120,10 @@ export async function start({ files = {}, plugins = [], hotkeys = {}, config = {
   );
   const port = await new Promise((resolve, reject) => {
     let log = "";
-    const timer = setTimeout(() => reject(new Error(`Obsidian did not start\n${log}`)), 20000);
+    const timer = setTimeout(
+      () => reject(new Error(`Obsidian did not start\n${log}`)),
+      20000,
+    );
     child.stderr.on("data", (chunk) => {
       log += chunk;
       const match = /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/.exec(log);
@@ -98,7 +136,8 @@ export async function start({ files = {}, plugins = [], hotkeys = {}, config = {
 
   const errors = [];
   const app = { base, vault, errors, child, write };
-  const targets = async () => (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+  const targets = async () =>
+    (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
 
   async function attach(pick) {
     for (let i = 0; i < 100; i++) {
@@ -120,9 +159,17 @@ export async function start({ files = {}, plugins = [], hotkeys = {}, config = {
     ws.onmessage = (event) => {
       const message = JSON.parse(event.data);
       if (message.method === "Runtime.exceptionThrown")
-        errors.push(message.params.exceptionDetails.exception?.description ?? message.params.exceptionDetails.text);
-      if (message.method === "Runtime.consoleAPICalled" && message.params.type === "error")
-        errors.push(message.params.args.map((a) => a.value ?? a.description).join(" "));
+        errors.push(
+          message.params.exceptionDetails.exception?.description ??
+            message.params.exceptionDetails.text,
+        );
+      if (
+        message.method === "Runtime.consoleAPICalled" &&
+        message.params.type === "error"
+      )
+        errors.push(
+          message.params.args.map((a) => a.value ?? a.description).join(" "),
+        );
       const call = waiting.get(message.id);
       if (!call) return;
       waiting.delete(message.id);
@@ -149,49 +196,156 @@ export async function start({ files = {}, plugins = [], hotkeys = {}, config = {
         userGesture: true,
       });
       if (result.exceptionDetails)
-        throw new Error(result.exceptionDetails.exception?.description ?? "evaluate failed");
+        throw new Error(
+          result.exceptionDetails.exception?.description ?? "evaluate failed",
+        );
       return result.result.value;
     };
-    const until = async (fn, args = [], { timeout = 8000, label } = {}) => {
+    const until = async (fn, args = [], { timeout = 3000, label } = {}) => {
       const end = Date.now() + timeout;
       for (;;) {
         const value = await run(fn, ...args);
         if (value) return value;
-        if (Date.now() > end) throw new Error(`Timed out: ${label ?? String(fn).slice(0, 160)}`);
+        if (Date.now() > end)
+          throw new Error(`Timed out: ${label ?? String(fn).slice(0, 160)}`);
         await sleep(25);
       }
     };
     const MODS = { Alt: 1, Ctrl: 2, Meta: 4, Shift: 8 };
-    const key = async (name, { mods = [], code, vk, text, repeat = false, up = true } = {}) => {
+    const key = async (
+      name,
+      { mods = [], code, vk, text, repeat = false, up = true } = {},
+    ) => {
       const modifiers = mods.reduce((sum, m) => sum | MODS[m], 0);
-      const special = { Enter: 13, Escape: 27, Tab: 9, PageUp: 33, PageDown: 34, End: 35, Home: 36, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Backspace: 8, Delete: 46, " ": 32 };
-      const windowsVirtualKeyCode = vk ?? special[name] ?? name.toUpperCase().charCodeAt(0);
-      const typed = text ?? (name === "Enter" ? "\r" : name.length === 1 && !(modifiers & 7) ? name : undefined);
+      const special = {
+        Enter: 13,
+        Escape: 27,
+        Tab: 9,
+        PageUp: 33,
+        PageDown: 34,
+        End: 35,
+        Home: 36,
+        ArrowLeft: 37,
+        ArrowUp: 38,
+        ArrowRight: 39,
+        ArrowDown: 40,
+        Backspace: 8,
+        Delete: 46,
+        " ": 32,
+      };
+      const windowsVirtualKeyCode =
+        vk ?? special[name] ?? name.toUpperCase().charCodeAt(0);
+      const typed =
+        text ??
+        (name === "Enter"
+          ? "\r"
+          : name.length === 1 && !(modifiers & 7)
+            ? name
+            : undefined);
       const common = {
         modifiers,
         key: name,
-        code: code ?? (name === " " ? "Space" : name.length === 1 ? `Key${name.toUpperCase()}` : name),
+        code:
+          code ??
+          (name === " "
+            ? "Space"
+            : name.length === 1
+              ? `Key${name.toUpperCase()}`
+              : name),
         windowsVirtualKeyCode,
       };
-      await send("Input.dispatchKeyEvent", { type: typed ? "keyDown" : "rawKeyDown", text: typed, autoRepeat: repeat, ...common });
-      if (up) await send("Input.dispatchKeyEvent", { type: "keyUp", ...common });
+      await send("Input.dispatchKeyEvent", {
+        type: typed ? "keyDown" : "rawKeyDown",
+        text: typed,
+        autoRepeat: repeat,
+        ...common,
+      });
+      if (up)
+        await send("Input.dispatchKeyEvent", { type: "keyUp", ...common });
     };
     const mouse = (type, { x, y }, extra = {}) =>
-      send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1, buttons: type === "mouseReleased" ? 0 : 1, ...extra });
+      send("Input.dispatchMouseEvent", {
+        type,
+        x,
+        y,
+        button: "left",
+        clickCount: 1,
+        buttons: type === "mouseReleased" ? 0 : 1,
+        ...extra,
+      });
     const click = async (point, { hold = 0, ...extra } = {}) => {
       await mouse("mouseMoved", point, { button: "none", buttons: 0 });
       await mouse("mousePressed", point, extra);
       if (hold) await sleep(hold);
       await mouse("mouseReleased", point, extra);
     };
-    const wheel = (point, deltaY) => send("Input.dispatchMouseEvent", { type: "mouseWheel", ...point, deltaX: 0, deltaY });
+    const wheel = (point, deltaY) =>
+      send("Input.dispatchMouseEvent", {
+        type: "mouseWheel",
+        ...point,
+        deltaX: 0,
+        deltaY,
+      });
     const type = (text) => send("Input.insertText", { text });
-    const compose = (text) => send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
+    const compose = (text) =>
+      send("Input.imeSetComposition", {
+        text,
+        selectionStart: text.length,
+        selectionEnd: text.length,
+      });
     const screenshot = async (file) => {
       const { data } = await send("Page.captureScreenshot", { format: "png" });
       writeFileSync(file, Buffer.from(data, "base64"));
     };
-    return { send, run, until, key, mouse, click, wheel, type, compose, screenshot, close: () => ws.close() };
+    await send("Runtime.evaluate", {
+      expression: `window.e2e = (${pageHelpers})()`,
+    });
+    /** Centre of an element, optionally inside the row of the named note. */
+    const at = (selector, note) =>
+      until(
+        (selector, note) => window.e2e.at(selector, note),
+        [selector, note],
+        { label: `${selector} in ${note ?? "leaf"}` },
+      );
+    /** Clicks behind the last character of an editor line. */
+    const clickLine = async (note, text) => {
+      // A suggestion list can open late, and would cover the lines below the caret.
+      const covered = () =>
+        run(() => !!document.querySelector(".suggestion-container"));
+      let point;
+      do {
+        if (await covered()) await key("Escape");
+        point = await until(
+          (note, text) => window.e2e.lineEnd(note, text),
+          [note, text],
+          { label: `line "${text}" in ${note ?? "leaf"}` },
+        );
+      } while (await covered());
+      await click(point);
+      await until((note) => window.e2e.focused(note), [note], {
+        label: `editor focus in ${note}`,
+      });
+    };
+    const doc = (note) =>
+      run((note) => window.e2e.view(note).state.doc.toString(), note);
+    const titles = () => run(() => window.e2e.titles());
+    return {
+      send,
+      run,
+      until,
+      key,
+      mouse,
+      click,
+      wheel,
+      type,
+      compose,
+      screenshot,
+      at,
+      clickLine,
+      doc,
+      titles,
+      close: () => ws.close(),
+    };
   }
 
   Object.assign(app, await attach((t) => t.url.includes("index.html")));
@@ -212,7 +366,12 @@ export async function start({ files = {}, plugins = [], hotkeys = {}, config = {
   };
 
   try {
-    await app.until(() => typeof window.app !== "undefined" && window.app.workspace?.layoutReady, [], { timeout: 20000 });
+    await app.until(
+      () =>
+        typeof window.app !== "undefined" && window.app.workspace?.layoutReady,
+      [],
+      { timeout: 20000 },
+    );
     // Community plugins stay off until the vault is trusted.
     await app.run((id) => {
       localStorage.setItem(`enable-plugin-${id}`, "true");
@@ -220,10 +379,24 @@ export async function start({ files = {}, plugins = [], hotkeys = {}, config = {
     }, VAULT_ID);
     await sleep(500);
     await app.until(
-      (ids) => window.app?.workspace?.layoutReady && ids.every((id) => window.app.plugins?.plugins?.[id]),
+      (ids) =>
+        window.app?.workspace?.layoutReady &&
+        ids.every((id) => window.app.plugins?.plugins?.[id]),
       [[own, ...plugins]],
       { timeout: 20000, label: "plugins loaded" },
     );
+    // Properties decide groups and filters, so wait until all are indexed.
+    await app.until(
+      () => {
+        const { vault, metadataCache } = window.app;
+        return vault
+          .getMarkdownFiles()
+          .every((file) => metadataCache.getFileCache(file));
+      },
+      [],
+      { timeout: 20000 + 20 * Object.keys(files).length, label: "metadata" },
+    );
+    await app.run(`window.e2e = (${pageHelpers})()`);
     errors.length = 0;
   } catch (error) {
     await app.stop();
@@ -231,56 +404,147 @@ export async function start({ files = {}, plugins = [], hotkeys = {}, config = {
   }
 
   /** Opens a vault file in a tab and waits until the feed shows a note body. */
-  app.open = async (file, { newTab = false, wait = ".bases-live-feed-list-item" } = {}) => {
+  app.open = async (
+    file,
+    { newTab = false, wait = ".bases-live-feed-list-item" } = {},
+  ) => {
     await app.run(
       async (file, newTab) => {
         const { workspace, vault } = window.app;
-        await workspace.getLeaf(newTab ? "tab" : false).openFile(vault.getFileByPath(file));
+        await workspace
+          .getLeaf(newTab ? "tab" : false)
+          .openFile(vault.getFileByPath(file));
       },
       file,
       newTab,
     );
-    if (wait) await app.until((s) => !!document.querySelector(`.workspace-leaf.mod-active ${s}`), [wait], { label: `${file}: ${wait}` });
+    if (wait)
+      await app.until((s) => !!window.e2e.leaf()?.querySelector(s), [wait], {
+        label: `${file}: ${wait}`,
+      });
   };
   app.read = (file) => app.run((f) => window.app.vault.adapter.read(f), file);
-  /** Centre of an element, optionally inside the row of the named note. */
-  app.at = (selector, note) =>
-    app.until(
-      (selector, note) => {
-        const leaf = document.querySelector(".workspace-leaf.mod-active");
-        const scope = note
-          ? [...leaf.querySelectorAll(".bases-live-feed-list-item")].find(
-              (row) => row.querySelector(".bases-live-feed-entry-title")?.textContent === note,
-            )
-          : leaf;
-        const rect = scope?.querySelector(selector)?.getBoundingClientRect();
-        return rect?.width ? { x: rect.x + Math.min(rect.width / 2, 200), y: rect.y + rect.height / 2, top: rect.top, bottom: rect.bottom } : null;
-      },
-      [selector, note],
-      { label: `${selector} in ${note ?? "leaf"}` },
-    );
   return app;
+}
+
+/** Runs inside the page and returns the helpers that the tests share. */
+function pageHelpers() {
+  const leaf = () =>
+    document.querySelector(".workspace-leaf.mod-active") ??
+    document.querySelector(".mod-root .workspace-leaf, .workspace-leaf");
+  const rows = () =>
+    [...leaf().querySelectorAll(".bases-live-feed-list-item")].sort(
+      (a, b) => a.offsetTop - b.offsetTop,
+    );
+  /** Notes that still load, or grew just now, move the rows below them. */
+  const moving = () =>
+    !!leaf().querySelector(".bases-live-feed-loading-placeholder") ||
+    rows().some((row, i, all) => {
+      const above = all[i - 1];
+      return (
+        above &&
+        Number(row.dataset.index) === Number(above.dataset.index) + 1 &&
+        Math.abs(above.offsetTop + above.offsetHeight - row.offsetTop) > 1.5
+      );
+    });
+  const title = (row) =>
+    row.querySelector(".bases-live-feed-entry-title")?.textContent;
+  const scope = (note) =>
+    note ? rows().find((row) => title(row) === note) : leaf();
+  const content = (note) => scope(note)?.querySelector(".cm-content");
+  const view = (note) =>
+    content(note)?.cmTile?.view ?? content(note)?.cmView?.view;
+  return {
+    leaf,
+    rows,
+    index: (note) => Number(scope(note)?.dataset.index ?? -1),
+    scope,
+    view,
+    titles: () =>
+      rows().map(
+        (row) =>
+          title(row) ??
+          row.querySelector(".bases-live-feed-group-label")?.textContent,
+      ),
+    focused: (note) => !!content(note)?.contains(document.activeElement),
+    /** Null until the element has stopped moving and nothing covers it. */
+    async at(selector, note) {
+      const element = scope(note)?.querySelector(selector);
+      const before = element?.getBoundingClientRect();
+      if (!before?.width || moving()) return null;
+      for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+      const { x, y, width, height, top, bottom } =
+        element.getBoundingClientRect();
+      if (!element.isConnected || x !== before.x || y !== before.y) return null;
+      const point = { x: x + Math.min(width / 2, 200), y: y + height / 2 };
+      const hit = document.elementFromPoint(point.x, point.y);
+      if (!element.contains(hit)) {
+        const notice = hit?.closest(".notice");
+        if (notice) notice.click();
+        else element.scrollIntoView({ block: "center" });
+        return null;
+      }
+      return { ...point, top, bottom };
+    },
+    async lineEnd(note, text) {
+      const line = [...(scope(note)?.querySelectorAll(".cm-line") ?? [])].find(
+        (l) => l.textContent.includes(text),
+      );
+      if (!line || moving()) return null;
+      const { y: before } = line.getBoundingClientRect();
+      for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+      if (line.getBoundingClientRect().y !== before) return null;
+      const range = document.createRange();
+      range.selectNodeContents(line);
+      const rect = [...range.getClientRects()].pop();
+      if (!rect) return null;
+      const { x, y } = {
+        x: Math.max(rect.right - 2, rect.left),
+        y: rect.top + rect.height / 2,
+      };
+      if (!line.contains(document.elementFromPoint(x, y))) {
+        line.scrollIntoView({ block: "center" });
+        return null; // Measure again after the list has followed the scroll.
+      }
+      return { x: rect.right + 3, y: rect.top + rect.height / 2 };
+    },
+  };
 }
 
 /** Small sequential runner: prints one line per case and fails at the end. */
 export async function suite(name, options, cases) {
-  const only = process.argv[2];
+  // node tests/e2e/fold.mjs "slow click" runs one case, "!slow click" the rest.
+  const [, skip, only] = /^(!?)(.*)$/.exec(process.argv[2] ?? "");
   const app = await start(options);
   let failed = 0;
   try {
     for (const [title, test] of Object.entries(cases)) {
-      if (only && !title.includes(only)) continue;
+      if (only && new RegExp(only).test(title) === !!skip) continue;
       const began = Date.now();
       try {
         app.errors.length = 0;
         const note = await test(app);
-        if (app.errors.length) throw new Error(`console errors: ${app.errors.slice(0, 3).join(" | ")}`);
-        console.log(`ok   ${name}: ${title} (${Date.now() - began}ms)${note ? ` ${JSON.stringify(note)}` : ""}`);
+        if (app.errors.length)
+          throw new Error(
+            `console errors: ${app.errors.slice(0, 3).join(" | ")}`,
+          );
+        console.log(
+          `ok   ${name}: ${title} (${Date.now() - began}ms)${note ? ` ${JSON.stringify(note)}` : ""}`,
+        );
       } catch (error) {
         failed++;
-        console.log(`FAIL ${name}: ${title}\n     ${String(error.message).split("\n").slice(0, 6).join("\n     ")}`);
+        console.log(
+          `FAIL ${name}: ${title}\n     ${String(error.message).split("\n").slice(0, 6).join("\n     ")}`,
+        );
         if (process.env.E2E_SHOTS)
-          await app.screenshot(path.join(process.env.E2E_SHOTS, `${name}-${title.replace(/\W+/g, "-")}.png`)).catch(() => {});
+          await app
+            .screenshot(
+              path.join(
+                process.env.E2E_SHOTS,
+                `${name}-${title.replace(/\W+/g, "-")}.png`,
+              ),
+            )
+            .catch(() => {});
       }
     }
   } finally {

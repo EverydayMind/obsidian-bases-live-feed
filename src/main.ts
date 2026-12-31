@@ -1,5 +1,7 @@
 import { App, Notice, Plugin } from "obsidian";
+import { registerToggleTask } from "./commands/toggle-task";
 import { FeedView, FeedViewType } from "./feed-view";
+import { LiveFeedSettings, LiveFeedSettingTab, readSettings } from "./settings";
 import { viewOptions } from "./view-options";
 
 interface PrivateApp {
@@ -11,8 +13,14 @@ interface PrivateApp {
 }
 
 export default class LiveFeedPlugin extends Plugin {
-  onload() {
+  settings: LiveFeedSettings = readSettings(null);
+
+  async onload() {
+    // Bases restored at startup need the view type before settings load.
     this.registerFeedView();
+    this.settings = readSettings(await this.loadData());
+    registerToggleTask(this, () => this.settings.reuseTasksHotkey);
+    this.addSettingTab(new LiveFeedSettingTab(this.app, this));
   }
 
   private registerFeedView() {

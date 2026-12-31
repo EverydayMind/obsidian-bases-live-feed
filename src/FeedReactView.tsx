@@ -1,21 +1,24 @@
-import {
-  defaultRangeExtractor,
-  observeElementOffset,
-  Range,
-  useVirtualizer,
-} from "@tanstack/react-virtual";
-import { Menu, TFile } from "obsidian";
+import type { TFile } from "obsidian";
 import {
   CSSProperties,
   Ref,
-  useCallback,
-  useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
-  useState,
 } from "react";
-import { useApp } from "./hooks";
+import { useFeedList } from "./feed-list";
 import { createEditorQueue, FeedNote } from "./FeedNote";
+import { buildRows } from "./model/feed-rows";
+import { currentNoteIndex, nextNoteIndex } from "./model/navigation";
+import { getStableFileId } from "./model/stable-file-id";
+import { FeedSource, useStableOrder } from "./stable-order";
+import { GroupHeader } from "./ui/GroupHeader";
+import { ExpandableBody } from "./ui/ExpandableBody";
+import { Icon } from "./ui/Icon";
+import { NoteHeader } from "./ui/NoteHeader";
+import { NoteMeta } from "./ui/NoteMeta";
+import type { DisplayMode, ViewOptions } from "./view-options";
+import { toggled, ViewState } from "./view-state";
 
 export interface FeedNavigation {
   move: (direction: 1 | -1) => void;
@@ -23,168 +26,207 @@ export interface FeedNavigation {
 
 interface FeedReactViewProps {
   ref: Ref<FeedNavigation>;
-  files: TFile[];
+  latest: FeedSource;
+  options: ViewOptions;
+  state: ViewState;
+  onStateChange: (state: ViewState) => void;
+  onModeChange: (mode: DisplayMode) => void;
+  onReply: (root: TFile, repliedTo: TFile) => void;
   scrollElement: HTMLElement;
-  showProperties: boolean;
-}
-
-interface FocusedNote {
-  file: TFile;
-  index: number;
 }
 
 export function FeedReactView({
   ref,
-  files,
+  latest,
+  options,
+  state,
+  onStateChange,
+  onModeChange,
+  onReply,
   scrollElement,
-  showProperties,
 }: FeedReactViewProps) {
-  const app = useApp();
-  const [focused, setFocused] = useState<FocusedNote | null>(null);
   const enqueue = useMemo(
     () => createEditorQueue(scrollElement.win),
     [scrollElement],
   );
-
-  // A save can move the note in a feed sorted by modification time. Keep
-  // its editor at the same position until focus leaves, respecting filters.
-  const ordered = useMemo(() => {
-    if (!focused || files[focused.index] === focused.file) return files;
-    const index = files.indexOf(focused.file);
-    if (index < 0) return files;
-    const result = files.slice();
-    result.splice(index, 1);
-    result.splice(focused.index, 0, focused.file);
-    return result;
-  }, [files, focused]);
-
-  const pinned = focused ? Math.min(focused.index, ordered.length - 1) : -1;
-  useEffect(() => {
-    // A filter can unmount an editor without dispatching a blur event.
-    if (focused && ordered[pinned] !== focused.file) setFocused(null);
-  }, [focused, ordered, pinned]);
-  const rangeExtractor = useCallback(
-    (range: Range) => {
-      const indexes = defaultRangeExtractor(range);
-      // Scrolling away must not destroy an active selection or IME session.
-      if (
-        focused &&
-        ordered[pinned] === focused.file &&
-        !indexes.includes(pinned)
-      ) {
-        if (pinned < range.startIndex) indexes.unshift(pinned);
-        else indexes.push(pinned);
-      }
-      return indexes;
-    },
-    [focused, ordered, pinned],
+  const { source, pressedKey, pinnedFile, pinNote } = useStableOrder(
+    latest,
+    scrollElement,
   );
 
-  const list = useVirtualizer<HTMLElement, HTMLDivElement>({
-    count: ordered.length,
-    getScrollElement: () => scrollElement,
-    getItemKey: useCallback((i: number) => ordered[i].path, [ordered]),
-    // Match the rounded row measurements on high-DPI displays.
-    observeElementOffset: (instance, update) =>
-      observeElementOffset(instance, (offset, scrolling) =>
-        update(Math.round(offset), scrolling),
-      ),
-    estimateSize: () => 280,
-    overscan: 1,
-    rangeExtractor,
+  const rows = useMemo(
+    () =>
+      buildRows<TFile>(source.groups, {
+        idOf: getStableFileId,
+        collapsedNotes: state.collapsedNotes,
+        collapsedGroups: state.collapsedGroups,
+        parentOf: source.parentOf,
+      }),
+    [source, state],
+  );
+  const mode = options.displayMode;
+  const maxHeight = mode === "reading" ? options.readingMaxHeight : 0;
+  const { list, mounted, first, hold, indexOf, measureRows } = useFeedList({
+    rows,
+    scrollElement,
+    pinnedKey: pinnedFile && `n:${getStableFileId(pinnedFile)}`,
+    pressedKey,
+    layout: `${mode}:${maxHeight}`,
+    // A note that gets cut is shown from its title.
+    maxOffset: (row) =>
+      maxHeight &&
+      row.kind === "note" &&
+      !state.expandedBodies.has(getStableFileId(row.file))
+        ? maxHeight
+        : Infinity,
   });
-  // Compensate for size changes above the viewport, never for typing
-  // inside a long note that straddles the top of the viewport.
-  list.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, instance) =>
-    item.end <= (instance.scrollOffset ?? 0);
 
-  const rows = list.getVirtualItems();
-  const first = list.range?.startIndex ?? 0;
+  const changeState = (key: string, next: ViewState, closing: boolean) => {
+    const item = list.measurementsCache[indexOf(key) ?? -1];
+    // Closing a tall row would otherwise leave the viewport in unrelated notes.
+    if (closing && item && item.start < scrollElement.scrollTop) hold(key, 0);
+    onStateChange(next);
+  };
+
+  const toggle = (
+    set: "collapsedNotes" | "expandedBodies",
+    key: string,
+    file: TFile,
+  ) => {
+    const id = getStableFileId(file);
+    changeState(
+      key,
+      { ...state, [set]: toggled(state[set], id) },
+      state[set].has(id) === (set === "expandedBodies"),
+    );
+  };
+
+  // Do not wait a frame for ResizeObserver after the user opens or closes a row.
+  useLayoutEffect(measureRows, [measureRows, state]);
 
   useImperativeHandle(
     ref,
     () => ({
       move(direction) {
-        if (!list.range) return;
-        list.scrollToIndex(list.range.startIndex + direction, {
-          align: "start",
-        });
+        // list.range can already include sizes that are not on screen yet, so
+        // start from the row whose title the user sees.
+        const index = nextNoteIndex(rows, first, direction);
+        if (index === null) {
+          if (direction < 0) scrollElement.scrollTop = 0;
+          return;
+        }
+        hold(rows[index].key, 0);
+        scrollElement.scrollTop = list.measurementsCache[index].start;
       },
     }),
-    [list],
+    [list, rows, first, hold, scrollElement],
   );
 
-  if (!ordered.length) {
+  if (!rows.length) {
     return <div className="bases-live-feed-empty">No notes to display</div>;
   }
 
+  const current = rows[currentNoteIndex(rows, first) ?? -1];
   return (
     <>
-      <div className="bases-live-feed-sticky-header">{ordered[first]?.basename}</div>
-      <div className="bases-live-feed-list" style={{ height: list.getTotalSize() }}>
-        {rows.map((row) => {
-          const file = ordered[row.index];
+      <div className="bases-live-feed-sticky-header">
+        <span className="bases-live-feed-sticky-title">
+          {current?.kind === "note"
+            ? current.file.basename
+            : "All groups are collapsed"}
+        </span>
+        <button
+          type="button"
+          className="clickable-icon bases-live-feed-mode"
+          aria-pressed={mode === "reading"}
+          aria-label="Reading view"
+          onClick={() => onModeChange(mode === "reading" ? "live" : "reading")}
+        >
+          <Icon
+            name={mode === "reading" ? "lucide-book-open" : "lucide-edit-3"}
+          />
+        </button>
+      </div>
+      <div
+        className="bases-live-feed-list"
+        style={{ height: list.getTotalSize() }}
+      >
+        {mounted.map(({ item, row }) => {
+          const { key } = row;
           return (
             <div
-              className="bases-live-feed-list-item"
-              key={row.key}
-              data-index={row.index}
+              className={`bases-live-feed-list-item is-${row.kind}${row.kind === "note" && row.depth ? " is-reply" : ""}`}
+              key={key}
+              data-index={item.index}
+              data-key={key}
               ref={list.measureElement}
               style={
                 {
-                  top: row.start,
-                  "--bases-live-feed-estimate": `${row.size}px`,
+                  top: item.start,
+                  "--bases-live-feed-estimate": `${item.size}px`,
                 } as CSSProperties
               }
             >
-              <div
-                className="bases-live-feed-entry-header"
-                onContextMenu={(event) => {
-                  event.preventDefault();
-                  const menu = Menu.forEvent(event.nativeEvent);
-                  app.workspace.handleLinkContextMenu(menu, file.path, "");
-                }}
-              >
-                <a
-                  className="bases-live-feed-entry-title"
-                  href="#"
-                  onClick={(event) => {
-                    event.preventDefault();
-                    void app.workspace.openLinkText(
-                      file.path,
-                      "",
-                      event.ctrlKey || event.metaKey,
-                    );
-                  }}
-                  onMouseEnter={(event) => {
-                    app.workspace.trigger("hover-link", {
-                      event: event.nativeEvent,
-                      source: "bases",
-                      hoverParent: app.renderContext,
-                      targetEl: event.currentTarget,
-                      linktext: file.path,
-                    });
-                  }}
-                >
-                  {file.basename}
-                </a>
-              </div>
-              <div
-                className="bases-live-feed-entry-content"
-                onFocusCapture={() => setFocused({ file, index: row.index })}
-                onBlurCapture={(event) => {
-                  if (!event.currentTarget.contains(event.relatedTarget)) {
-                    setFocused(null);
+              {row.kind === "group" ? (
+                <GroupHeader
+                  label={row.label}
+                  count={row.count}
+                  collapsed={row.collapsed}
+                  onToggle={() =>
+                    changeState(
+                      key,
+                      {
+                        ...state,
+                        collapsedGroups: toggled(
+                          state.collapsedGroups,
+                          row.groupId,
+                        ),
+                      },
+                      !row.collapsed,
+                    )
                   }
-                }}
-              >
-                <FeedNote
-                  file={file}
-                  showProperties={showProperties}
-                  scrolling={list.isScrolling}
-                  enqueue={enqueue}
                 />
-              </div>
+              ) : (
+                <>
+                  <NoteHeader
+                    file={row.file}
+                    collapsed={row.collapsed}
+                    onToggle={() => toggle("collapsedNotes", key, row.file)}
+                    replyCount={row.replyCount}
+                    onReply={
+                      options.enableThreads
+                        ? () => onReply(row.root, row.file)
+                        : undefined
+                    }
+                  >
+                    <NoteMeta file={row.file} options={options} />
+                  </NoteHeader>
+                  {!row.collapsed && (
+                    <div
+                      className="bases-live-feed-entry-content"
+                      onFocusCapture={(event) =>
+                        pinNote(row.file, row.groupId, event.currentTarget)
+                      }
+                    >
+                      <ExpandableBody
+                        maxHeight={maxHeight}
+                        expanded={state.expandedBodies.has(
+                          getStableFileId(row.file),
+                        )}
+                        onToggle={() => toggle("expandedBodies", key, row.file)}
+                      >
+                        <FeedNote
+                          file={row.file}
+                          showProperties={options.showProperties}
+                          mode={mode}
+                          scrolling={list.isScrolling}
+                          enqueue={enqueue}
+                        />
+                      </ExpandableBody>
+                    </div>
+                  )}
+                </>
+              )}
             </div>
           );
         })}

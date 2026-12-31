@@ -2,6 +2,7 @@ import { TFile } from "obsidian";
 import { useLayoutEffect, useRef } from "react";
 import { useApp } from "./hooks";
 import { NoteEmbed } from "./note-embed";
+import type { DisplayMode } from "./view-options";
 
 // Spread editor creation over frames when the viewport changes completely.
 // Each queued task belongs to a mounted row and can be cancelled independently.
@@ -34,6 +35,7 @@ export function createEditorQueue(win: Window) {
 interface FeedNoteProps {
   file: TFile;
   showProperties: boolean;
+  mode: DisplayMode;
   scrolling: boolean;
   enqueue: ReturnType<typeof createEditorQueue>;
 }
@@ -41,17 +43,22 @@ interface FeedNoteProps {
 export function FeedNote({
   file,
   showProperties,
+  mode,
   scrolling,
   enqueue,
 }: FeedNoteProps) {
   const app = useApp();
   const hostRef = useRef<HTMLDivElement>(null);
   const initiallyScrolling = useRef(scrolling);
+  const noteRef = useRef<NoteEmbed | null>(null);
+  const latestMode = useRef(mode);
+  latestMode.current = mode;
 
   useLayoutEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    const note = new NoteEmbed(app, file, host);
+    const note = new NoteEmbed(app, file, host, latestMode.current);
+    noteRef.current = note;
     note.load();
     const placeholder = host.createDiv({
       cls: "bases-live-feed-loading-placeholder",
@@ -71,9 +78,16 @@ export function FeedNote({
     return () => {
       win.clearTimeout(timer);
       note.unload();
+      noteRef.current = null;
       host.empty();
     };
   }, [app, file, enqueue]);
+
+  // Switch the mounted embed in place, keeping its file and pending text.
+  useLayoutEffect(() => {
+    const note = noteRef.current;
+    if (note?.setMode(mode)) return enqueue(() => note.showEditor());
+  }, [mode, enqueue]);
 
   return (
     <div
