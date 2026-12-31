@@ -2,6 +2,7 @@ import esbuild from "esbuild";
 import { readFileSync } from "node:fs";
 import process from "process";
 import { builtinModules } from "node:module";
+import { withoutScriptElements } from "./scripts/without-script-elements.mjs";
 
 const banner =
 `/*
@@ -61,10 +62,15 @@ const context = await esbuild.context({
 	treeShaking: true,
 	outfile: "main.js",
 	minify: prod,
+	plugins: [withoutScriptElements],
 });
 
 if (prod) {
 	await context.rebuild();
+	if (/createElement\(\s*["'`]script|<script/.test(read("main.js"))) {
+		console.error("main.js can still create script elements.");
+		process.exit(1);
+	}
 	process.exit(0);
 } else {
 	await context.watch();

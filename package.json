@@ -1,6 +1,6 @@
 {
   "name": "bases-live-feed",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Edit notes in place in a live feed view for Obsidian Bases.",
   "main": "main.js",
   "scripts": {
