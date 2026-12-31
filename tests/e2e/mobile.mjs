@@ -16,8 +16,14 @@ for (let i = 1; i <= 30; i++)
     `---\ntags: [one, two]\n---\nstart of M${i}\n\n- [ ] box ${i}\n\nlast of M${i}\n`;
 
 /** Space between the header of the first note and its text. */
-const gap = (app, text) =>
-  app.run((selector) => {
+const gap = async (app, text) => {
+  // The notes are filled one by one, and not always from the top.
+  await app.until(
+    (selector) => !!window.e2e.rows()[0]?.querySelector(selector),
+    [text],
+    { label: "the text of the first note" },
+  );
+  return app.run((selector) => {
     const row = window.e2e.rows()[0];
     const header = row.querySelector(".bases-live-feed-entry-header");
     const text = row.querySelector(selector);
@@ -25,6 +31,7 @@ const gap = (app, text) =>
       text.getBoundingClientRect().top - header.getBoundingClientRect().bottom
     );
   }, text);
+};
 
 // This covers the layout and the code paths of the mobile app, not its
 // touch input, its on-screen keyboard or the engines of iOS and Android.
