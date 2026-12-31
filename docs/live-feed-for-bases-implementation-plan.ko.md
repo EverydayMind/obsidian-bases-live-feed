@@ -837,7 +837,7 @@ export function flattenThreads<F>(files: F[], parentOf: (file: F) => F | null): 
 
 ### 확인한 것
 
-- 단위 테스트 59건과 격리된 Obsidian 1.16.2의 데스크톱 시험 73건. Tasks 시험은 8.7.0과 8.8.1에서 모두 통과했다.
+- 단위 테스트 59건과 격리된 Obsidian 1.16.2의 시험 76건. Tasks 시험은 8.7.0과 8.8.1에서 모두 통과했다.
 - 뷰를 40번 열고 닫은 뒤와 플러그인을 10번 끄고 켠 뒤 편집기, 임베드, 관찰자 수가 늘지 않았다. 플러그인을 다시 켤 때마다 React의 리스너 약 140개는 남는다. 0.3.0도 같은 구조다.
 - 0.3.0과의 비교(중앙값, 5,000개는 3회, 나머지는 5회)
 
@@ -853,4 +853,5 @@ export function flattenThreads<F>(files: F[], parentOf: (file: F) => F | null): 
 
 - 실제 Windows 한글 입력기. 조합 이벤트를 흉내 낸 시험만 통과했다.
 - 다른 창으로 오래 옮겨 가 있는 동안의 포커스 고정. 실제 비활성 상태는 짧게만 확인했고, 나머지는 이벤트를 흉내 냈다.
-- 모바일, macOS, Linux, 1.16.2 이외의 Obsidian. `minAppVersion`은 1.16.0이지만 그 버전에서 실행해 보지는 않았다.
+- 실제 iOS·Android 기기, macOS, Linux. 휴대폰 화면은 Windows용 Obsidian의 모바일 모사 기능으로만 확인했다.
+- 1.16.2 이외의 Obsidian. `minAppVersion`은 1.16.0이지만 1.16.0과 1.16.1은 공개 배포 목록에 없어 실행해 보지 못했다.

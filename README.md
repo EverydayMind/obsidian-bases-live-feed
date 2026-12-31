@@ -11,15 +11,15 @@ Edit the notes in an [Obsidian Bases](https://help.obsidian.md/bases) result in 
 - Show the created date, modified date and tags of each note.
 - Reply to a note with a new linked note, and read the replies as a thread.
 
-Live Feed for Bases started from [Feed Bases](https://github.com/edrickleong/obsidian-feed-bases) by Edrick Leong. The two plugins use different IDs, so you can have both enabled.
+Live Feed for Bases is based on [Feed Bases](https://github.com/edrickleong/obsidian-feed-bases) by [Edrick Leong](https://github.com/edrickleong), used under the MIT License. It is a separate plugin with its own ID, so you can have both enabled.
 
 ## Install
 
 Requires Obsidian 1.16.0 or later with the **Bases** core plugin turned on.
 
-1. Run `npm ci` and `npm run build`, or download `main.js`, `manifest.json` and `styles.css` from a release.
-2. Copy the three files to `<Vault>/.obsidian/plugins/bases-live-feed/`.
-3. Restart Obsidian and turn on **Live Feed for Bases** in **Settings → Community plugins**.
+1. Download `main.js`, `manifest.json` and `styles.css` from the [latest release](https://github.com/EverydayMind/obsidian-bases-live-feed/releases), or build them as described in [Development](#development).
+2. Copy the three files to `<Vault>/.obsidian/plugins/bases-live-feed/`. If your vault uses another configuration folder, use that instead of `.obsidian`.
+3. Restart Obsidian. In **Settings → Community plugins**, turn on community plugins if you have not yet, then turn on **Live Feed for Bases**.
 
 ## Use the feed
 
@@ -78,16 +78,21 @@ Inline editing and the Tasks hotkey use parts of Obsidian that are not in its pu
 | | |
 |---|---|
 | Tested | Obsidian 1.16.2 on Windows 11, with Tasks 8.7.0 and 8.8.1 and Outliner 4.16.6, in tabs, split panes, popout windows and embedded bases |
-| Not tested | Other Obsidian versions, macOS, Linux, iOS, Android, typing with a real input method editor (only simulated composition was tested) |
+| Partly tested | The phone layout, in the mobile emulation of Obsidian for Windows, and typing with an input method editor, with simulated composition |
+| Not tested | Other Obsidian versions, macOS, Linux, and real iOS and Android devices |
 
-The plugin makes no network requests.
+## Privacy
+
+The plugin makes no network requests and collects no data. It changes the notes you edit and the base whose view options you change, creates a note when you reply, and saves its one setting in its own plugin folder.
 
 ## Development
 
 ```bash
+git clone https://github.com/EverydayMind/obsidian-bases-live-feed.git
+cd obsidian-bases-live-feed
 npm ci
 npm run dev        # rebuild on change
-npm run lint
+npm run lint       # the rules that the community directory checks
 npm test           # unit tests
 npm run build
 npm run test:e2e   # tests in a real Obsidian, Windows only
