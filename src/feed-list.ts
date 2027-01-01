@@ -17,6 +17,8 @@ interface FeedListOptions<F> {
   pinnedKey: string | null;
   /** Row under a pressed pointer. */
   pressedKey: string | null;
+  /** Row that the caret is waiting to enter. */
+  awaitedKey: string | null;
   /** A new value means that every known height is wrong. */
   layout: string;
   /** How far into a row the viewport can still start under the new layout. */
@@ -34,6 +36,7 @@ export function useFeedList<F>({
   scrollElement,
   pinnedKey,
   pressedKey,
+  awaitedKey,
   layout,
   maxOffset,
 }: FeedListOptions<F>) {
@@ -45,6 +48,7 @@ export function useFeedList<F>({
 
   const pinned = pinnedKey ? indexOf(pinnedKey) : undefined;
   const pressed = pressedKey ? indexOf(pressedKey) : undefined;
+  const awaited = awaitedKey ? indexOf(awaitedKey) : undefined;
   const rangeExtractor = useCallback(
     (range: Range) => {
       // Scrolling away must not destroy an active selection or IME session,
@@ -52,9 +56,10 @@ export function useFeedList<F>({
       const visible = new Set(defaultRangeExtractor(range));
       if (pinned !== undefined) visible.add(pinned);
       if (pressed !== undefined) visible.add(pressed);
+      if (awaited !== undefined) visible.add(awaited);
       return [...visible].sort((a, b) => a - b);
     },
-    [pinned, pressed],
+    [pinned, pressed, awaited],
   );
 
   /** Where the list has scrolled to since the last scroll event. */

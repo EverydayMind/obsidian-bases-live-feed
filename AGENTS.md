@@ -27,6 +27,8 @@ src/
   stable-order.ts          # Keeps the focused note and pressed rows in place
   FeedNote.tsx             # Mounts a note, spreading editor creation over frames
   note-embed.ts            # Wraps Obsidian's Markdown embed: modes and saving
+  editor-caret.ts          # Arrow keys at the edges of an editor, also in tables
+  caret-crossing.ts        # Finds the next note for the caret, and waits for it
   groups.ts, threads.ts    # Read Bases groups and parent links
   commands/toggle-task.ts  # The command and the Tasks hotkey
   integrations/            # Hotkey rules and the result of the Tasks API

@@ -1,5 +1,6 @@
 import { TFile } from "obsidian";
 import { useLayoutEffect, useRef } from "react";
+import type { CaretCrossing } from "./caret-crossing";
 import { useApp } from "./hooks";
 import { NoteEmbed } from "./note-embed";
 import type { DisplayMode } from "./view-options";
@@ -34,6 +35,8 @@ export function createEditorQueue(win: Window) {
 
 interface FeedNoteProps {
   file: TFile;
+  rowKey: string;
+  crossing: CaretCrossing;
   showProperties: boolean;
   mode: DisplayMode;
   scrolling: boolean;
@@ -42,6 +45,8 @@ interface FeedNoteProps {
 
 export function FeedNote({
   file,
+  rowKey,
+  crossing,
   showProperties,
   mode,
   scrolling,
@@ -57,8 +62,15 @@ export function FeedNote({
   useLayoutEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    const note = new NoteEmbed(app, file, host, latestMode.current);
+    const note = new NoteEmbed(
+      app,
+      file,
+      host,
+      latestMode.current,
+      (departure) => crossing.leave(rowKey, departure),
+    );
     noteRef.current = note;
+    const remove = crossing.add(rowKey, note);
     note.load();
     const placeholder = host.createDiv({
       cls: "bases-live-feed-loading-placeholder",
@@ -70,18 +82,21 @@ export function FeedNote({
     const win = host.win;
     const timer = win.setTimeout(
       () => {
-        const cancel = enqueue(() => void note.open(placeholder));
+        const cancel = enqueue(
+          () => void note.open(placeholder).then(() => crossing.loaded(rowKey)),
+        );
         note.register(cancel);
       },
       initiallyScrolling.current ? 60 : 0,
     );
     return () => {
       win.clearTimeout(timer);
+      remove();
       note.unload();
       noteRef.current = null;
       host.empty();
     };
-  }, [app, file, enqueue]);
+  }, [app, file, rowKey, crossing, enqueue]);
 
   // Switch the mounted embed in place, keeping its file and pending text.
   useLayoutEffect(() => {

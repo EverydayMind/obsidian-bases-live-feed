@@ -5,6 +5,7 @@
 Edit the notes in an [Obsidian Bases](https://help.obsidian.md/bases) result in place, in one scrolling feed.
 
 - Edit any note in Live Preview without opening it. Changes are saved to the note itself.
+- Move from note to note with the arrow keys, as if they were one text.
 - Complete tasks with your [Tasks](https://github.com/obsidian-tasks-group/obsidian-tasks) hotkey.
 - Collapse notes, and collapse the groups you set up in Bases.
 - Switch the whole feed to reading view, with an optional height limit for long notes.
@@ -25,7 +26,8 @@ Requires Obsidian 1.16.0 or later with the **Bases** core plugin turned on.
 
 1. Open a base, add a view and choose **Live Feed** as its layout. Filters, sorting and groups work as in any other view. Without sorting or groups, notes are ordered by title.
 2. Select the body of a note to edit it.
-3. Press **Esc** to leave the editor, then **Page Up** or **Page Down** to move between notes.
+3. Press the up arrow on the first line of a note, or the down arrow on the last line, to go to the note above or below. Collapsed notes are skipped.
+4. Press **Esc** to leave the editor, then **Page Up** or **Page Down** to move between notes.
 
 A note you are editing stays where it is, even if saving it changes the sort order, its group or its thread. It moves when you leave it. If it no longer matches the filters, it leaves the feed right away. Your text is saved either way.
 
@@ -78,7 +80,7 @@ Inline editing and the Tasks hotkey use parts of Obsidian that are not in its pu
 
 | | |
 |---|---|
-| Tested | Obsidian 1.16.2 on Windows 11, with Tasks 8.7.0 and 8.8.1 and Outliner 4.16.6, in tabs, split panes, popout windows and embedded bases |
+| Tested | Obsidian 1.16.2 and 1.16.3 on Windows 11, with Tasks 8.7.0 and 8.8.1 and Outliner 4.16.6, in tabs, split panes, popout windows and embedded bases |
 | Partly tested | The phone layout, in the mobile emulation of Obsidian for Windows, and typing with an input method editor, with simulated composition |
 | Not tested | Other Obsidian versions, macOS, Linux, and real iOS and Android devices |
 

@@ -1,7 +1,7 @@
 {
 	"id": "bases-live-feed",
 	"name": "Live Feed for Bases",
-	"version": "0.1.1",
+	"version": "0.2.0",
 	"minAppVersion": "1.16.0",
 	"description": "Edit notes in place in a scrolling feed of Bases results, with Tasks support, folding, groups and reading mode.",
 	"author": "everydaymind",

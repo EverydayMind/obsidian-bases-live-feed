@@ -1,6 +1,8 @@
 import { Prec, StateEffect } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { App, Component, MarkdownRenderer, TFile } from "obsidian";
+import type { Departure } from "./caret-crossing";
+import { CaretMove, moveInto, moveOutOf } from "./editor-caret";
 import { OVERLAYS } from "./overlays";
 import type { DisplayMode } from "./view-options";
 
@@ -61,6 +63,8 @@ async function settled(embed: MarkdownEmbed) {
 }
 
 export class NoteEmbed extends Component {
+  /** True until open() has shown the note, or has failed to. */
+  loading = true;
   private disposed = false;
   private ready = false;
   private embed?: MarkdownEmbed;
@@ -71,11 +75,18 @@ export class NoteEmbed extends Component {
     private readonly file: TFile,
     private readonly host: HTMLElement,
     private mode: DisplayMode,
+    /** Returns true if the caret goes to another note. */
+    private readonly onLeave: (departure: Departure) => boolean,
   ) {
     super();
   }
 
   async open(placeholder: HTMLElement): Promise<void> {
+    await this.show(placeholder);
+    this.loading = false;
+  }
+
+  private async show(placeholder: HTMLElement): Promise<void> {
     // A note may itself embed a Base that includes the same note. Keep
     // its title link in that nested feed, without mounting an editor loop.
     for (
@@ -172,6 +183,46 @@ export class NoteEmbed extends Component {
     }
   }
 
+  /** The editor on screen, if there is one. */
+  private get editor() {
+    const { embed } = this;
+    if (!embed || !this.ready || embed.getMode() === "preview") return null;
+    return embed.editMode?.cm ?? null;
+  }
+
+  /** The header bar, which covers the top of the feed. */
+  private get bar() {
+    return this.host
+      .closest(".bases-live-feed-container")
+      ?.querySelector<HTMLElement>(".bases-live-feed-sticky-header");
+  }
+
+  /** Moves the caret here from another note. */
+  enter(move: CaretMove): boolean {
+    this.showEditor();
+    const { editor, bar } = this;
+    if (!editor || !bar) return false;
+    moveInto(editor, move, bar);
+    return true;
+  }
+
+  private leave(event: KeyboardEvent) {
+    const { editor } = this;
+    const move = editor && moveOutOf(editor, event);
+    if (!move) return;
+    const { doc, selection } = editor.state;
+    const { activeElement } = this.host.doc;
+    const isCurrent = () =>
+      !this.disposed &&
+      this.host.doc.activeElement === activeElement &&
+      editor.state.doc === doc &&
+      editor.state.selection.eq(selection);
+    if (!this.onLeave({ ...move, isCurrent })) return;
+    event.preventDefault();
+    // At the end of a table, Obsidian would add a line to the note.
+    event.stopPropagation();
+  }
+
   private createEditor(
     embed: MarkdownEmbed,
     position?: { x: number; y: number },
@@ -188,6 +239,12 @@ export class NoteEmbed extends Component {
   }
 
   private attachListeners() {
+    this.registerDomEvent(
+      this.host,
+      "keydown",
+      (event) => this.leave(event),
+      true,
+    );
     this.registerDomEvent(this.host, "focusout", (event) => {
       const next = event.relatedTarget as Element | null;
       if (this.host.contains(next)) return;
@@ -231,6 +288,8 @@ export class NoteEmbed extends Component {
       effects: StateEffect.appendConfig.of([
         // Prevent preloaded editors above the viewport scrolling to their caret.
         EditorView.scrollHandler.of((view) => !view.hasFocus),
+        // The header bar of the feed covers the top of the viewport.
+        EditorView.scrollMargins.of(() => ({ top: this.bar?.offsetHeight })),
         // Escape should return to feed navigation without replacing the editor
         // with a differently sized reading view in the middle of a long note.
         Prec.high(

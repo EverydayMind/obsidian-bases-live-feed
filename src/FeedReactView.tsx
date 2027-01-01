@@ -5,11 +5,13 @@ import {
   useImperativeHandle,
   useLayoutEffect,
   useMemo,
+  useState,
 } from "react";
+import { CaretCrossing } from "./caret-crossing";
 import { useFeedList } from "./feed-list";
 import { createEditorQueue, FeedNote } from "./FeedNote";
 import { buildRows } from "./model/feed-rows";
-import { currentNoteIndex, nextNoteIndex } from "./model/navigation";
+import { currentNoteIndex, Direction, nextNoteIndex } from "./model/navigation";
 import { getStableFileId } from "./model/stable-file-id";
 import { FeedSource, useStableOrder } from "./stable-order";
 import { GroupHeader } from "./ui/GroupHeader";
@@ -21,7 +23,7 @@ import type { DisplayMode, ViewOptions } from "./view-options";
 import { toggled, ViewState } from "./view-state";
 
 export interface FeedNavigation {
-  move: (direction: 1 | -1) => void;
+  move: (direction: Direction) => void;
 }
 
 interface FeedReactViewProps {
@@ -64,6 +66,10 @@ export function FeedReactView({
       }),
     [source, state],
   );
+  const [awaitedKey, setAwaitedKey] = useState<string | null>(null);
+  const crossing = useMemo(() => new CaretCrossing(setAwaitedKey), []);
+  useLayoutEffect(() => crossing.setRows(rows), [crossing, rows]);
+
   const mode = options.displayMode;
   const maxHeight = mode === "reading" ? options.readingMaxHeight : 0;
   const { list, mounted, first, hold, indexOf, measureRows } = useFeedList({
@@ -71,6 +77,7 @@ export function FeedReactView({
     scrollElement,
     pinnedKey: pinnedFile && `n:${getStableFileId(pinnedFile)}`,
     pressedKey,
+    awaitedKey,
     layout: `${mode}:${maxHeight}`,
     // A note that gets cut is shown from its title.
     maxOffset: (row) =>
@@ -217,6 +224,8 @@ export function FeedReactView({
                       >
                         <FeedNote
                           file={row.file}
+                          rowKey={key}
+                          crossing={crossing}
                           showProperties={options.showProperties}
                           mode={mode}
                           scrolling={list.isScrolling}
