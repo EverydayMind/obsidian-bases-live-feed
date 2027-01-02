@@ -29,6 +29,18 @@ export function NoteHeader({
         event.preventDefault();
         const menu = Menu.forEvent(event.nativeEvent);
         app.workspace.handleLinkContextMenu(menu, file.path, "");
+        menu.addSeparator();
+        menu.addItem((item) =>
+          item
+            .setTitle("Delete file")
+            .setIcon("trash")
+            .setWarning(true)
+            .onClick(async () => {
+              if (await app.fileManager.promptForDeletion(file)) {
+                await app.fileManager.trashFile(file);
+              }
+            }),
+        );
       }}
     >
       <div className="bases-live-feed-entry-heading">
