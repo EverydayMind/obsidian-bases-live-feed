@@ -20,6 +20,7 @@ test("only a real true turns a toggle on", () => {
     "showTags",
     "enableThreads",
     "showProperties",
+    "displayAsCards",
   ] as const;
   for (const key of toggles) {
     for (const value of ["true", 1, null, {}, []])
