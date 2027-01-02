@@ -78,7 +78,7 @@ export function FeedReactView({
     pinnedKey: pinnedFile && `n:${getStableFileId(pinnedFile)}`,
     pressedKey,
     awaitedKey,
-    layout: `${mode}:${maxHeight}`,
+    layout: `${mode}:${maxHeight}:${options.displayAsCards}`,
     // A note that gets cut is shown from its title.
     maxOffset: (row) =>
       maxHeight &&
@@ -155,7 +155,7 @@ export function FeedReactView({
         </button>
       </div>
       <div
-        className="bases-live-feed-list"
+        className={`bases-live-feed-list${options.displayAsCards ? " is-card-layout" : ""}`}
         style={{ height: list.getTotalSize() }}
       >
         {mounted.map(({ item, row }) => {
@@ -194,7 +194,7 @@ export function FeedReactView({
                   }
                 />
               ) : (
-                <>
+                <div className="bases-live-feed-card">
                   <NoteHeader
                     file={row.file}
                     collapsed={row.collapsed}
@@ -234,7 +234,7 @@ export function FeedReactView({
                       </ExpandableBody>
                     </div>
                   )}
-                </>
+                </div>
               )}
             </div>
           );

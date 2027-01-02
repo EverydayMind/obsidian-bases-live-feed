@@ -11,6 +11,7 @@ export interface ViewOptions {
   readingMaxHeight: number;
   enableThreads: boolean;
   showProperties: boolean;
+  displayAsCards: boolean;
 }
 
 const MODES: Record<DisplayMode, string> = {
@@ -35,6 +36,7 @@ export function readViewOptions(get: (key: string) => unknown): ViewOptions {
     readingMaxHeight: Object.hasOwn(HEIGHTS, height) ? Number(height) : 0,
     enableThreads: get("enableThreads") === true,
     showProperties: get("showProperties") === true,
+    displayAsCards: get("displayAsCards") === true,
   };
 }
 
@@ -53,6 +55,7 @@ export function viewOptions(): BasesAllOptions[] {
     toggle("showCreated", "Show created date"),
     toggle("showModified", "Show modified date"),
     toggle("showTags", "Show tags"),
+    toggle("displayAsCards", "Display notes as cards"),
     {
       key: "readingMaxHeight",
       type: "dropdown",

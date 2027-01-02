@@ -284,3 +284,39 @@
   border: 1px solid currentcolor;
   border-radius: var(--radius-s);
 }
+
+/* Optional card layout, without changing the default feed. */
+.bases-live-feed-list.is-card-layout {
+  width: calc(100% - 40px);
+  max-width: 1000px;
+  margin-inline: auto;
+}
+
+.bases-live-feed-list.is-card-layout .bases-live-feed-list-item.is-note {
+  padding-bottom: 4px;
+}
+
+.bases-live-feed-list.is-card-layout .bases-live-feed-card {
+  margin-top: 12px;
+  padding: 24px 32px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-l, 12px);
+  background: var(--background-primary);
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+.bases-live-feed-list.is-card-layout .bases-live-feed-entry-header {
+  padding-top: 0;
+  border-bottom: none;
+}
+
+@media (max-width: 600px) {
+  .bases-live-feed-list.is-card-layout {
+    width: calc(100% - 24px);
+  }
+
+  .bases-live-feed-list.is-card-layout .bases-live-feed-card {
+    padding: 16px;
+  }
+}
